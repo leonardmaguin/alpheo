@@ -9,3 +9,4 @@ __pycache__/
 *.docx
 *.pdf
 profile_memo.md
+logs/

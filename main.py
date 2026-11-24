@@ -26,6 +26,7 @@ load_dotenv(Path(__file__).parent / ".env")
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from timeutil import now_stamp
+from run_log import start_run_log
 from gmail_collector import collect_jobs_from_gmail
 from scorer import score_all_jobs, PRE_ENRICHMENT_THRESHOLD, ENRICHMENT_THRESHOLD
 from job_api import enrich_jobs_with_api
@@ -636,8 +637,17 @@ def main():
                         help="Compose un prompt d'adaptation CV pour l'offre donnée et l'écrit dans l'onglet 'Adapt CV'")
     args = parser.parse_args()
 
+    mode = next(
+        (name for name in ("answer_questions", "adapt_cv", "api_quota", "rescore_p1",
+                           "rescore_p2", "rescore_id", "test_one", "test")
+         if getattr(args, name, None)),
+        "scan",
+    ).replace("_", "-")
+    log_path = start_run_log(mode)
+
     print("=" * 60)
     print("JOB SCANNER")
+    print(f"Log : {log_path}")
     print("=" * 60)
 
     if args.answer_questions:

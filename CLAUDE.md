@@ -13,6 +13,7 @@ Alpheo/
 ├── .env                       # Clés API (ne pas committer)
 ├── credentials.json           # OAuth Google (ne pas committer)
 ├── token.json                 # Token OAuth généré automatiquement (ne pas committer)
+├── logs/                      # Un fichier .log par exécution (gitignored) — cf. src/run_log.py
 └── src/
     ├── gmail_collector.py     # Lecture des alertes LinkedIn depuis Gmail
     ├── scorer.py              # Scoring deux passes via Claude API (Haiku)
