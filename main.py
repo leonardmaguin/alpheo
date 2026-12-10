@@ -30,7 +30,7 @@ from run_log import start_run_log
 from gmail_collector import collect_jobs_from_gmail
 from scorer import score_all_jobs, PRE_ENRICHMENT_THRESHOLD, ENRICHMENT_THRESHOLD
 from job_api import enrich_jobs_with_api
-from sheets_output import write_jobs_to_sheets, get_sheets_service, get_or_create_spreadsheet, COLUMNS, TAB_NAME, job_to_row, job_to_p1_updates, job_to_p2_updates, _col_letter, _linkedin_id, get_sheets_job_state, write_adapt_cv_prompt
+from sheets_output import write_jobs_to_sheets, get_sheets_service, get_or_create_spreadsheet, COLUMNS, TAB_NAME, job_to_row, job_to_p1_updates, job_to_p2_updates, _col_letter, _linkedin_id, get_sheets_job_state, write_adapt_cv_prompt, get_offer_keys, split_duplicates, write_duplicates
 
 SPREADSHEET_ID = os.environ.get("GOOGLE_SPREADSHEET_ID", "")
 
@@ -720,11 +720,13 @@ def main():
     # --- Chargement de l'état du Sheets (avant tout scoring) ---
     existing_ids: set = set()
     p2_done_ids: set = set()
+    offer_keys: dict = {}
     if not args.no_sheets and not args.test and not args.test_one:
         try:
             _svc_pre = get_sheets_service()
             _sid_pre = get_or_create_spreadsheet(_svc_pre, SPREADSHEET_ID)
             existing_ids, p2_done_ids = get_sheets_job_state(_svc_pre, _sid_pre)
+            offer_keys = get_offer_keys(_svc_pre, _sid_pre)
             already_known = sum(1 for j in raw_jobs if _linkedin_id(j.get("url", "")) in existing_ids)
             if already_known:
                 print(f"     → {already_known} offre(s) déjà dans le Sheets (skip P1+P2)")
@@ -733,6 +735,14 @@ def main():
 
     # Filtre P1 : exclut les offres déjà dans le Sheets (par ID LinkedIn)
     new_jobs = [j for j in raw_jobs if _linkedin_id(j.get("url", "")) not in existing_ids]
+
+    # Republications (même titre + entreprise sous un autre ID) : onglet Doublons,
+    # sans P1 ni enrichissement — elles ne consomment ni Claude ni crédit RapidAPI.
+    new_jobs, duplicates = split_duplicates(new_jobs, offer_keys)
+    if duplicates:
+        print(f"     → {len(duplicates)} republication(s) d'offres déjà connues (onglet Doublons, non scorées)")
+        if not args.no_sheets and not args.test and not args.test_one:
+            write_duplicates(duplicates, spreadsheet_id=SPREADSHEET_ID)
 
     if not new_jobs:
         print("Aucune nouvelle offre à scorer.")

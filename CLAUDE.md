@@ -26,7 +26,8 @@ Alpheo/
 
 ```
 Gmail (alertes LinkedIn) → parse texte brut → JobOffer[]
-  → Filtre : exclut les offres déjà dans le Sheets (par ID LinkedIn)
+  → Filtre : exclut les offres déjà dans le Sheets (par ID LinkedIn, onglets Offres + Doublons)
+  → Filtre : republications (même titre + entreprise, autre ID) → onglet Doublons, non scorées
   → Passe 1 (P1) : scoring batch Claude (1 appel pour toutes les offres) → score P1
   → Filtre : offres score P1 >= 5 → enrichissement RapidAPI (description complète)
   → Passe 2 (P2) : scoring individuel Claude (1 appel/offre, 5 workers) → analyse complète
@@ -190,6 +191,14 @@ URL : https://docs.google.com/spreadsheets/d/1n5dLkWlhrKI23pz9prjERm_R_wsdhEcq6S
 - Dédoublonnage par **ID LinkedIn** (col B) à chaque insertion et avant tout scoring
 - Les offres sont triées par score décroissant à l'insertion
 
+### Onglet "Doublons"
+
+Republications d'une offre déjà connue : même titre + même entreprise (normalisés : casse, accents, ponctuation, mentions entre parenthèses et H/F ignorés ; localisation ignorée) mais un autre ID LinkedIn. LinkedIn republie souvent la même offre (autre ville, autre jour, plusieurs alertes).
+- Colonnes : `Doublon de (ID)` (ID LinkedIn de l'original resté dans Offres) + les mêmes colonnes que Offres
+- Rangées au scan **avant la P1** (`split_duplicates()`) : ni Claude ni crédit RapidAPI, cellules P1/P2 vides
+- Leurs IDs comptent comme « déjà connus » (`get_sheets_job_state`) : jamais retraitées
+- Rattrapage du 2026-12-10 : 871 lignes déplacées depuis Offres (sauvegarde complète : onglet `Backup Offres 2026-12-10`). Une ligne avec une saisie manuelle n'est jamais déplacée, sauf si Motif User contient « doublon »
+
 ### Onglet "Cache API" — 3 colonnes
 
 | Col | Nom |
@@ -236,7 +245,7 @@ L'ID est extrait et l'URL canonique `linkedin.com/jobs/view/ID/` est reconstitu�
 Gmail est paginé (maxResults=500 par page) pour ne rater aucun email sur de longues fenêtres.
 
 ### Dédoublonnage
-Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variations de paramètres de tracking.
+Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variations de paramètres de tracking. Complété par la détection des republications (titre + entreprise) décrite dans l'onglet « Doublons ».
 - Au démarrage d'un scan : les IDs existants + les IDs avec Date P2 déjà remplie sont chargés depuis le Sheets
 - Avant P1 : les offres déjà présentes sont exclues (zéro appel Claude inutile)
 - Avant P2 : les offres dont Date P2 est déjà remplie sont exclues

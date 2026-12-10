@@ -184,7 +184,121 @@ def get_sheets_job_state(service, spreadsheet_id: str) -> tuple[set, set]:
             if date_p2:
                 p2_done_ids.add(linkedin_id)
 
+    # Les doublons déjà rangés dans l'onglet Doublons sont aussi "connus" :
+    # sans ça, chaque scan les redétecterait et les réécrirait.
+    existing_ids |= get_duplicate_ids(service, spreadsheet_id)
+
     return existing_ids, p2_done_ids
+
+
+# --- Doublons -----------------------------------------------------------------
+# LinkedIn republie la même offre sous un nouvel ID (autre ville, autre jour,
+# autre alerte). Le dédoublonnage par ID ne les voit pas : chaque republication
+# repassait en P1, parfois en P2 (= un crédit RapidAPI). On compare donc aussi
+# titre + entreprise normalisés, localisation ignorée (même poste multi-villes).
+# Les doublons vont dans un onglet à part, sans scoring, avec l'ID de l'original.
+
+DUP_TAB = "Doublons"
+DUP_COLUMNS = ["Doublon de (ID)"] + COLUMNS
+
+
+def dedup_key(title: str, company: str) -> str:
+    """Clé titre + entreprise insensible à la casse, aux accents, à la ponctuation
+    et aux mentions (H/F), (m/f/x), (Brussels)… Vide si le titre est vide."""
+    import unicodedata
+    def norm(s: str) -> str:
+        s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+        s = _re.sub(r"\(.*?\)|\[.*?\]", " ", s)                      # (H/F), (Brussels)…
+        s = _re.sub(r"\b[mhfx]\s*/\s*[mhfx](\s*/\s*[mhfx])?\b", " ", s)  # m/f, h/f/x sans parenthèses
+        s = _re.sub(r"[^a-z0-9]+", " ", s)
+        return " ".join(s.split())
+    t = norm(title)
+    return f"{t}|{norm(company)}" if t else ""
+
+
+def get_duplicate_ids(service, spreadsheet_id: str) -> set:
+    """IDs LinkedIn déjà rangés dans l'onglet Doublons (vide si l'onglet n'existe pas)."""
+    id_idx = DUP_COLUMNS.index("ID LinkedIn")
+    col = _col_letter(id_idx)
+    try:
+        result = service.spreadsheets().values().get(
+            spreadsheetId=spreadsheet_id, range=f"{DUP_TAB}!{col}2:{col}"
+        ).execute()
+    except Exception:
+        return set()
+    return {r[0] for r in result.get("values", []) if r and r[0]}
+
+
+def get_offer_keys(service, spreadsheet_id: str) -> dict:
+    """{clé titre+entreprise: ID LinkedIn} des offres de l'onglet Offres (1re occurrence)."""
+    id_idx, t_idx, c_idx = (COLUMNS.index(c) for c in ("ID LinkedIn", "Titre", "Entreprise"))
+    last_col = _col_letter(max(id_idx, t_idx, c_idx))
+    rows = service.spreadsheets().values().get(
+        spreadsheetId=spreadsheet_id, range=f"{TAB_NAME}!A2:{last_col}10000"
+    ).execute().get("values", [])
+    keys = {}
+    for row in rows:
+        row = row + [""] * (max(id_idx, t_idx, c_idx) + 1 - len(row))
+        k = dedup_key(row[t_idx], row[c_idx])
+        if k and k not in keys:
+            keys[k] = row[id_idx]
+    return keys
+
+
+def split_duplicates(jobs: list[dict], known_keys: dict) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """Sépare les offres uniques des republications.
+    Retourne (uniques, [(doublon, ID de l'original)]). Une republication interne
+    au lot (même offre reçue dans plusieurs alertes) pointe vers la 1re du lot."""
+    keys = dict(known_keys)
+    unique, dups = [], []
+    for job in jobs:
+        k = dedup_key(job.get("title", ""), job.get("company", ""))
+        if k and k in keys:
+            dups.append((job, keys[k]))
+        else:
+            if k:
+                keys[k] = _linkedin_id(job.get("url", ""))
+            unique.append(job)
+    return unique, dups
+
+
+def ensure_dup_tab(service, spreadsheet_id: str):
+    meta = service.spreadsheets().get(spreadsheetId=spreadsheet_id, fields="sheets.properties.title").execute()
+    if any(s["properties"]["title"] == DUP_TAB for s in meta["sheets"]):
+        return
+    service.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": [{"addSheet": {"properties": {"title": DUP_TAB, "gridProperties": {"frozenRowCount": 1}}}}]},
+    ).execute()
+    service.spreadsheets().values().update(
+        spreadsheetId=spreadsheet_id, range=f"{DUP_TAB}!A1",
+        valueInputOption="RAW", body={"values": [DUP_COLUMNS]},
+    ).execute()
+
+
+def write_duplicates(dups: list[tuple[dict, str]], spreadsheet_id: str = "") -> int:
+    """Ajoute les republications à l'onglet Doublons (non scorées). Retourne le nombre écrit."""
+    if not dups:
+        return 0
+    service = get_sheets_service()
+    spreadsheet_id = get_or_create_spreadsheet(service, spreadsheet_id)
+    ensure_dup_tab(service, spreadsheet_id)
+    known = get_duplicate_ids(service, spreadsheet_id)
+    rows, seen = [], set()
+    for job, original_id in dups:
+        jid = _linkedin_id(job.get("url", ""))
+        if jid in known or jid in seen:
+            continue
+        seen.add(jid)
+        row = _row_aligned_to_columns({**job, "p1_failed": True})  # non scorée : cellules P1 vides
+        rows.append([original_id] + row)
+    if rows:
+        service.spreadsheets().values().append(
+            spreadsheetId=spreadsheet_id, range=f"{DUP_TAB}!A2",
+            valueInputOption="USER_ENTERED", insertDataOption="INSERT_ROWS",
+            body={"values": rows},
+        ).execute()
+    return len(rows)
 
 
 SHORTLIST_THRESHOLD = 5
