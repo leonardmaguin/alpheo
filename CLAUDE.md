@@ -103,7 +103,7 @@ python main.py --rescore-id 4379033220
 - Lit les lignes du Sheets avec Score P1 >= min_score **et Date P2 vide** (sauf avec `--rescore-force`)
 - Enrichit via RapidAPI (ou cache), puis lance P2
 - Met à jour : Date P2, Score P2, Reco P2, et toutes les colonnes P2
-- Ne touche pas : colonnes A-E (P1), colonnes manuelles
+- Ne touche pas : colonnes A-G (P1, Go P2? inclus), colonnes manuelles
 
 ---
 
@@ -154,7 +154,7 @@ URL : https://docs.google.com/spreadsheets/d/1n5dLkWlhrKI23pz9prjERm_R_wsdhEcq6S
 | N | Score User | **Manuel** |
 | O | Reco User | **Manuel** |
 | P | Motif User | **Manuel** |
-| Q | Statut | **Manuel** — Postulé / Pas intéressé / En cours |
+| Q | Statut | **Manuel** — liste déroulante : À postuler / Postulé / Entretien / Offre reçue / Recalé (refus de l'employeur) / Abandonné (je ne poursuis pas, raison dans Motif User). Couleur de ligne selon le statut ; vues filtrées « Mes candidatures » et « À postuler » |
 | R | Comm | **Manuel** |
 | S | URL | Code |
 | T | Titre | Code |
@@ -184,8 +184,8 @@ URL : https://docs.google.com/spreadsheets/d/1n5dLkWlhrKI23pz9prjERm_R_wsdhEcq6S
 
 **Règles importantes :**
 - Colonnes A-C : figées après insertion, jamais écrasées
-- Colonnes D-F : écrasées uniquement par `--rescore-p1` (P1_START_COL)
-- Colonnes G+ : écrasées par le scoring P2 (P2_START_COL = "Go P2?")
+- Colonnes D-G (Date P1 → Go P2?) : écrites à l'insertion puis uniquement par `--rescore-p1` (P1_START_COL) — la P2 n'y écrit jamais (Résumé P1 et Go P2? viennent de `p1_reason` / `p1_go`, pas de `reject_reason` / `hard_reject` que la P2 réécrit)
+- Colonnes H+ : écrasées par le scoring P2 (P2_START_COL = "Date P2")
 - Colonnes manuelles (`MANUAL_COLUMNS`) : jamais écrasées par le code — Score User, Reco User, Motif User, Statut, Comm, Question 1/2/3, Adapt CV
 - Dédoublonnage par **ID LinkedIn** (col B) à chaque insertion et avant tout scoring
 - Les offres sont triées par score décroissant à l'insertion
@@ -202,18 +202,24 @@ URL : https://docs.google.com/spreadsheets/d/1n5dLkWlhrKI23pz9prjERm_R_wsdhEcq6S
 
 ## Profil de scoring (profile.yaml)
 
-Tous les critères sont dans `profile.yaml` — **modifier ce fichier suffit** pour changer le comportement du scoring.
+Tous les critères sont dans `profile.yaml` — **modifier ce fichier suffit** pour changer le comportement du scoring. C'est la **seule source de vérité** : les prompts P1 et P2 sont construits par `build_profile_block()` dans `scorer.py`, qui ne contient en dur que la mécanique (format JSON, pondérations, règles de lecture de la localisation). Ne jamais réécrire un critère du candidat dans le code.
 
 **Orientation (depuis 2026-09-11) : AI Product Builder, pas management.**
 Le candidat cible les rôles où il construit lui-même des outils/produits internes avec l'IA (cf. `search_intent` dans `profile.yaml`). Les rôles de direction et de management hiérarchique lourd ne sont plus des strong match.
 
-- **Rôles forts** : Product Builder, AI Product Builder, Ops & Product Builder, Internal Product/Tools Engineer, AI Automation / Business Automation, AI Ops, AI Solutions Engineer, Product Engineer, Technical/AI Product Manager, Forward Deployed Engineer
-- **Rôles acceptables** : BizOps / Business Operations / Strategic Operations (si automation + IA + tooling), Product Ops, Data & AI Lead, Analytics Engineer, Chief of Staff, IT PM / Digital Transformation, Senior PM, Head of Ops/Product **en petite structure (<100 pers.)**
-- **Rôles rejetés** : dev logiciel classique, ML/MLOps/data science pur, DevOps/SRE/infra pur, finance, RH, sales pur, AM individuel, régie/ESN, junior, **direction dans une structure > 300 pers.**
+**Élargissement (depuis 2026-11-25) : Business Systems / IT & Ops.** Même priorité que Product Builder : porter la stack ERP/CRM/SaaS/données d'une PME ou scale-up (≤300 pers.), y compris non tech (retail, e-commerce, marketplace), et y intégrer l'IA en restant hands-on.
+
+**Recentrage (depuis 2026-12-10) : sortie des postes d'ingénieur.** Product / Forward Deployed / AI / Solutions Engineer, PM en grosse équipe produit et Chief of Staff / BizOps sans build passent en rôles faibles (le candidat y est en concurrence avec des développeurs ou des PM de carrière). Freelance / mission longue accepté au même titre qu'un CDI. Entreprises de 300 à 1000 pers. acceptées (ex. Alan). Sauvegardes datées (profil, CV, profile_memo, LinkedIn) : `backups/AAAA-MM-JJ/` (gitignoré).
+
+- **Rôles forts** : Product Builder, AI Product Builder, Ops & Product Builder, Internal Tools Lead, AI Automation / Business Automation, AI Ops, Head of Business Systems / Business Technology, Business Systems / Business Applications Lead, ERP / CRM Lead, Systems & Automation Lead, AI Transformation / AI Enablement Lead, Head of IT & Operations / Head of Digital & IT **en PME/scale-up (≤1000 pers., idéalement retail / e-commerce / distribution 50-300 pers.)**
+- **Rôles acceptables** : BizOps / Business Operations / Strategic Operations (si automation + IA + tooling), Product Ops, Data & AI Lead, Analytics Engineer, IT PM / Digital Transformation, Head of Ops/Product **en petite structure (<100 pers.)**, CIO / DSI **en PME (<300 pers.)**
+- **Rôles faibles** : Product / Forward Deployed / AI / Solutions Engineer, PM / Technical PM / Senior PM en grosse équipe produit, Chief of Staff
+- **Rôles rejetés** : dev logiciel classique, ML/MLOps/data science pur, DevOps/SRE/infra pur, finance, RH, sales pur, AM individuel, régie/ESN, junior, **direction dans une structure > 1000 pers. (ou > 300 si purement managérial)**
 - **Le contenu prime sur le titre** : les prompts P1 et P2 cherchent des signaux (outils internes, automatisation, agents IA, ownership end-to-end, discovery interne). Un titre générique avec ces signaux est noté haut ; un titre prestigieux purement managérial est noté bas. En P1, un titre ambigu n'est pas rejeté (role=6) — c'est la P2 qui tranche sur la description.
-- **Entreprises cibles** : startup/scale-up tech 20-300 pers., SaaS, fintech, marketplace, mobilité, énergie, retail tech, IA
+- **Entreprises cibles** : PME/scale-up retail / e-commerce / distribution 50-300 pers., startup/scale-up tech 20-300 pers., entreprise tech 300-1000 pers. avec équipe interne autonome, SaaS, fintech, marketplace, mobilité, énergie, retail tech, IA
+- **Contrat** : CDI ou freelance / mission longue (convertible en CDI) — régie / ESN toujours rejetée. **Préférence temporaire (depuis 2026-12-10)** : freelance à temps partiel ou freelance full remote, bonus +1 au score (`contract_types.current_preference`)
 - **Salaire minimum** : 80k€ brut/an (hard reject si explicitement < 70k€) — le marché Product Builder BE se situe souvent entre 75k et 110k
-- **Localisation** : Belgique uniquement (max 1h Bruxelles), remote/hybride accepté
+- **Localisation** : Belgique (max 1h Bruxelles) ; remote / hybride accepté, y compris un poste ou une mission 100 % remote basé hors de Belgique
 
 ## Points techniques importants
 
@@ -258,8 +264,8 @@ Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variati
 | `PRE_ENRICHMENT_THRESHOLD` | 5 | Score P1 min pour déclencher l'enrichissement API et Go P2? = GO |
 
 ### Colonnes protégées
-- `P1_START_COL = "Date P1"` : les rescores P1 écrivent de la col D à F inclus
-- `P2_START_COL = "Go P2?"` : les rescores P2 n'écrivent qu'à partir de la col G
+- `P1_START_COL = "Date P1"` : les rescores P1 écrivent de la col D à G inclus
+- `P2_START_COL = "Date P2"` : les rescores P2 n'écrivent qu'à partir de la col H
 - `MANUAL_COLUMNS` : jamais écrasées, même avec `--rescore-force`
 - `job_to_p1_updates()` / `job_to_p2_updates()` : batchUpdate cellule par cellule pour respecter ces contraintes
 
@@ -282,7 +288,7 @@ Les champs d'enrichissement (`company_size`, `company_industry`, `seniority_leve
 | Problème | Cause | Solution |
 |----------|-------|----------|
 | `Rate limit 429 Claude` | 5 workers P2 sur gros volume | Les lignes avec `p2_failed=True` ne sont pas écrasées — relancer `--rescore-id ID` ou `--rescore-p2` après quelques minutes |
-| `Score P2 = 0, Résumé vide` | Erreur Claude lors du rescore, lignes vidées manuellement | Vider les colonnes G→AP de la ligne dans le Sheets, relancer `--rescore-id ID` |
+| `Score P2 = 0, Résumé vide` | Erreur Claude lors du rescore, lignes vidées manuellement | Vider les colonnes H→AP de la ligne dans le Sheets, relancer `--rescore-id ID` |
 | `429 RapidAPI` | Quota 50 appels/mois épuisé | `--enrich-limit 0` pour cache uniquement ; quota se renouvelle mensuellement |
 | `WSGITimeoutError` OAuth | Lancé en background | Lancer en foreground dans un terminal PowerShell, pas via Claude Code |
 | `charmap codec error` | Windows UTF-8 | Toujours préfixer avec `$env:PYTHONIOENCODING="utf-8"` |

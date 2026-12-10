@@ -66,7 +66,8 @@ class ScoredJob:
             k: job[k] for k in (
                 "company_size", "company_industry", "seniority_level",
                 "company_funding", "company_description",
-                "score_p1", "scored_p2", "date_scoring_p2",
+                "score_p1", "p1_reason", "p1_go", "date_scoring_p1",
+                "scored_p2", "date_scoring_p2",
                 "api_enriched", "from_cache", "recommendation", "dutch_required",
                 "p1_failed", "p2_failed",
             ) if k in job
@@ -105,72 +106,130 @@ def _parse_json_object(raw: str) -> dict:
 # Passe 1 — batch, compact, GO/NO-GO uniquement
 # ---------------------------------------------------------------------------
 
-PASS1_SYSTEM = """Tu es un filtre de recrutement. Évalue chaque offre selon le profil ci-dessous.
+def _bullets(items) -> str:
+    return "\n".join(f"  - {x}" for x in items)
 
-PROFIL (résumé) :
-- AI Product Builder expérimenté, Bruxelles. Profil hybride Ops + Product + Tech + IA.
-- Veut CONSTRUIRE lui-même : outils internes, automatisation de process, agents IA,
-  ownership end-to-end. PAS un rôle de management hiérarchique ni de pure stratégie.
-- Cherche UNIQUEMENT en Belgique (max 1h Bruxelles) ou remote/hybride
 
-RÔLES IDÉAUX (role 9-10) :
-Product Builder, AI Product Builder, Ops & Product Builder, Internal Product Engineer,
-Internal Tools Engineer, AI Automation Engineer, Business/Process Automation,
-AI Ops / AI Operations, AI Engineer (applicatif produit, pas R&D), AI Solutions Engineer,
-Product Engineer, Technical Product Manager, AI Product Manager, Forward Deployed Engineer
+def build_profile_block(profile: dict, detailed: bool = False) -> str:
+    """
+    Bloc PROFIL commun aux prompts P1 et P2, construit uniquement depuis profile.yaml :
+    c'est la seule source de vérité sur ce que cherche le candidat. Les prompts ne
+    contiennent en dur que la mécanique de scoring (format JSON, pondérations).
+    """
+    ident = profile.get("identity", {})
+    roles = profile["target_roles"]
+    comps = profile["target_companies"]
+    loc = profile["location"]
+    pay = profile["compensation"]
+    contract = profile.get("contract_types", {})
+    pref = contract.get("current_preference", {})
 
-RÔLES ACCEPTABLES (role 6-8) :
-Business Operations / BizOps / Strategic Operations, Product Operations, RevOps,
-Data & AI Lead, Analytics Engineer, Chief of Staff, IT Project Manager,
-Digital Transformation Lead, Senior Product Manager, Head of Ops / Head of Product
-en PETITE structure (<100 pers., rôle encore hands-on)
+    candidate = ", ".join(filter(None, [
+        ident.get("title", ""),
+        f"{ident['experience_years']} ans XP" if ident.get("experience_years") else "",
+        ident.get("education", ""),
+        ident.get("location", ""),
+    ]))
 
-RÔLES FAIBLES (role 3-5) :
-Head of / Director / VP / COO dans une structure visiblement grande (management lourd,
-peu de build), Ops Manager classique, Program Manager corporate
+    parts = [
+        f"CANDIDAT : {candidate}",
+        f"Positionnement : {' '.join(ident.get('positioning', '').split())}",
+        f"Ce qu'il VEUT : {ident.get('wants', '')}",
+        f"Ce qu'il NE VEUT PLUS : {ident.get('does_not_want', '')}",
+        f"Intention de recherche : {' '.join(profile.get('search_intent', '').split())}",
+        "",
+        "RÔLES IDÉAUX (role 9-10) :\n" + _bullets(roles["strong_match"]),
+        "RÔLES ACCEPTABLES (role 6-8) :\n" + _bullets(roles["acceptable"]),
+        "RÔLES FAIBLES (role 2-4, pas un KO dur) :\n" + _bullets(roles.get("weak", [])),
+        "RÔLES KO (role 0-2) :\n" + _bullets(roles["reject"]),
+        "",
+        "ENTREPRISES CIBLES (company 8-10) :\n" + _bullets(comps["strong_match"]),
+        "ENTREPRISES ACCEPTABLES (company 5-7) :\n" + _bullets(comps["acceptable"]),
+        "ENTREPRISES KO (company 1-3) :\n" + _bullets(comps["reject"]),
+        "",
+        f"LOCALISATION : {loc['required_country']} uniquement, max {loc['max_commute_minutes']} min "
+        f"de {ident.get('location', 'Bruxelles')}, villes préférées : {', '.join(loc.get('preferred_cities', []))}. "
+        f"Remote / hybride accepté : {'oui' if loc.get('remote_ok') else 'non'}. KO si : {loc.get('reject_if', '')}.",
+        f"Exemples de localisations valides : {loc.get('local_examples', '')}",
+        "",
+        f"SALAIRE : minimum souhaité {pay['min_gross_annual_eur']}€ brut/an, préféré {pay.get('preferred', '')}. "
+        f"Rejet dur uniquement si le salaire affiché est explicitement < {pay.get('hard_reject_below_eur', 70000)}€. "
+        f"{' '.join(pay.get('notes', '').split())}",
+        "",
+        "CONTRAT acceptés :\n" + _bullets(contract.get("accepted", ["CDI"])),
+        f"  {' '.join(contract.get('notes', '').split())}",
+    ]
+    if pref:
+        parts += [
+            f"PRÉFÉRENCE ACTUELLE (temporaire, depuis {pref.get('since', '')}) : "
+            f"{' '.join(pref.get('situation', '').split())}",
+            _bullets(pref.get("preferred_now", [])),
+            f"  Règle : {' '.join(pref.get('scoring_rule', '').split())}",
+        ]
+    if detailed:
+        sig = profile.get("positive_signals", {})
+        skills = profile.get("skills_valued", {})
+        parts += [
+            "",
+            "SIGNAUX POSITIFS DANS LA DESCRIPTION (font MONTER score_role, quel que soit le titre) :",
+            _bullets(sig.get("very_strong", []) + sig.get("strong", [])),
+            "SIGNAUX NÉGATIFS (font BAISSER score_role, même si le titre est prestigieux) :",
+            _bullets(profile.get("negative_signals", [])),
+            "",
+            "COMPÉTENCES : " + "; ".join(skills.get("high", []) + skills.get("medium", [])),
+            "Secteurs bonus : " + ", ".join(skills.get("bonus", [])),
+            f"Limite connue : {' '.join(ident.get('known_limits', '').split())} Le signaler en red flag si c'est le cas.",
+            f"Séniorité : {' '.join(profile.get('seniority_preferences', {}).get('notes', '').split())}",
+            "Red flags :\n" + _bullets(profile.get("red_flags", [])),
+            "Langues : " + ", ".join(f"{k} {v}" for k, v in profile.get("languages", {}).items()),
+        ]
+    return "\n".join(parts)
 
-RÔLES KO (role 0-2) :
-dev logiciel classique sans angle produit/ops, Data Scientist / ML Engineer / MLOps pur,
-DevOps / SRE / infra pur, finance, RH, sales pur, account manager individuel,
-consultant en régie / ESN, junior (<3 ans)
 
-- Entreprises OK : startup/scale-up tech, SaaS, fintech, marketplace, mobilité, énergie, retail tech, IA
-- Entreprises KO : grand corporate, banque, assurance, pharma, immobilier, ESN/agence de recrutement
-- Salaire min souhaité : 80k€ (rejeter si explicitement <70k€)
+def build_pass1_system(profile: dict) -> str:
+    return f"""Tu es un filtre de recrutement. Évalue chaque offre selon le profil ci-dessous.
+
+{build_profile_block(profile)}
 
 RÈGLES DE SCORE (0-10) :
-- score = (role×5 + company×3 + location×2) / 10, arrondi
-- company: 9-10=startup tech claire, 7=scale-up/mid-tech, 4-6=corporate avec angle tech, 1-3=corporate/banque/pharma
-- location: 10=Bruxelles/hybride, 7=Belgique <1h, 5=full-remote, 0=hors Belgique sans remote
+- score = (role×5 + company×3 + location×2) / 10, arrondi, puis bonus éventuel de la
+  préférence actuelle (plafonné à 10)
+- location : 10 = ville préférée ou hybride près de la base, 7 = dans le pays à moins
+  de la durée max, 5 = full-remote, 0 = hors du pays sans remote
 - go=true si score>=4 ET pas de KO dur
 
 IMPORTANT — en P1 tu ne vois que le titre : en cas de doute sur un titre ambigu
-(ex: "Business Operations Manager", "Product Engineer", "Solutions Engineer",
-"AI Engineer"), NE PAS rejeter. Mets role=6 et laisse la passe 2 trancher sur
-la description. L'absence de "Head of" dans le titre n'est PAS un défaut.
+(ex: "Business Operations Manager", "Operations & Systems Manager", "Digital Lead"),
+NE PAS rejeter. Mets role=6 et laisse la passe 2 trancher sur la description.
+L'absence de "Head of" dans le titre n'est PAS un défaut. Un titre qui correspond
+clairement à un rôle faible n'est pas ambigu : note-le dans sa fourchette.
 
 RÈGLES KO DUR (go=false, score=0) :
-- Hors Belgique sans mention remote/hybride/full-remote
-- Rôle clairement KO (dev classique, ML pur, infra pure, finance, RH, sales pur)
-- Salaire explicitement <70k€
+- Hors du pays sans mention remote/hybride/full-remote
+- Rôle clairement KO (liste RÔLES KO)
+- Salaire explicitement sous le seuil de rejet dur
 
 LOCALISATION — tu es le seul juge, pas de pré-filtre Python :
-- Toute ville/commune/code postal BELGE est OK : Etterbeek, Wommelgem, Braine-l'Alleud, Bornem, Wavre, Waterloo, Leuven, Hasselt, Namur, Liège, codes postaux 1000-9999, etc.
-- KO dur uniquement si la localisation est clairement hors Belgique (France, UK, Pays-Bas, Allemagne, etc.) ET aucune mention remote/hybride
-- En cas de doute (ville ambiguë, localisation vide), NE PAS rejeter — score location=5
+- Toute ville/commune/code postal du pays est OK (voir les exemples du profil)
+- KO dur uniquement si la localisation est clairement hors du pays ET aucune mention remote/hybride
+- Si la localisation OU le titre contient "Remote", "remote", "Télétravail", "Thuiswerk"
+  ou "Hybrid", la mention remote EST présente : ce n'est JAMAIS un KO de localisation,
+  même hors du pays (ex: "Amsterdam, Netherlands (Remote)" → location=5, ou 9 si freelance)
+- En cas de doute (ville ambiguë, localisation vide), NE PAS rejeter — location=5
 
 Réponds UNIQUEMENT avec un array JSON, une ligne par offre, AUCUN texte autour.
 Ajoute TOUJOURS un champ "reason" (5-8 mots max) : cause du rejet ou raison principale du score élevé :
-[{"id":"...","score":7,"go":true,"reason":"Head of Ops, scale-up mobilité Bruxelles"},{"id":"...","score":2,"go":false,"reason":"Rôle dev pur, hors profil"},...]"""
+[{{"id":"...","score":7,"go":true,"reason":"Head of Business Systems, PME retail Bruxelles"}},{{"id":"...","score":2,"go":false,"reason":"Rôle dev pur, hors profil"}},...]"""
 
 
-def score_pass1_batch(jobs: list[dict], client: anthropic.Anthropic) -> dict[str, dict]:
+def score_pass1_batch(jobs: list[dict], client: anthropic.Anthropic, profile: dict) -> dict[str, dict]:
     """
     Envoie toutes les offres en un seul appel Claude.
     Retourne un dict {job_id: {score, go}}.
     La détection de localisation hors-Belgique est entièrement déléguée à Claude.
     """
     results = {}
+    system_prompt = build_pass1_system(profile)
 
     # Découpe en batches de 50 — moins d'appels API, moins de risque de rate limit
     batch_size = 50
@@ -194,8 +253,10 @@ def score_pass1_batch(jobs: list[dict], client: anthropic.Anthropic) -> dict[str
             try:
                 message = client.messages.create(
                     model="claude-haiku-4-5-20251001",
-                    max_tokens=len(batch_lines) * 40 + 50,  # ~40 tokens par offre (inclut reason)
-                    system=PASS1_SYSTEM,
+                    # ~40 tokens par offre en JSON compact, mais Haiku renvoie parfois du JSON
+                    # indenté (~60/offre) : un budget serré tronque la réponse avant le "]" final.
+                    max_tokens=len(batch_lines) * 90 + 200,
+                    system=system_prompt,
                     messages=[{"role": "user", "content": user_msg}]
                 )
                 raw = message.content[0].text.strip()
@@ -238,58 +299,10 @@ def score_pass1_batch(jobs: list[dict], client: anthropic.Anthropic) -> dict[str
 # ---------------------------------------------------------------------------
 
 def build_pass2_prompt(job: dict, profile: dict) -> str:
-    strong_roles = ", ".join(profile["target_roles"]["strong_match"])
-    acceptable_roles = ", ".join(profile["target_roles"]["acceptable"])
-
-    # Identité lue depuis profile.yaml (gitignoré) : aucun détail de CV en dur ici
-    ident = profile.get("identity", {})
-    candidate = ", ".join(filter(None, [
-        ident.get("title", "AI Product Builder"),
-        f"{ident['experience_years']} ans XP" if ident.get("experience_years") else "",
-        ident.get("education", ""),
-    ]))
-
     return f"""Tu es un expert en recrutement senior. Analyse en détail cette offre selon le profil ci-dessous.
 
 ## PROFIL
-- {candidate}
-- Positionnement : profil hybride Ops + Product + Tech + IA. Part d'un problème métier
-  concret, fait la discovery avec les utilisateurs internes, construit l'outil lui-même
-  (Claude Code, Python, API, SQL, automatisation) et le met en production.
-- Ce qu'il VEUT : livrer lui-même, ownership end-to-end, autonomie, petite équipe.
-- Ce qu'il NE VEUT PLUS : management hiérarchique lourd, direction, pure stratégie,
-  reporting sans build.
-- Localisation : Bruxelles. Cherche en Belgique (max 1h) ou remote/hybride.
-- Rôles idéaux : {strong_roles}
-- Rôles acceptables : {acceptable_roles}
-- Rôles KO : dev logiciel classique sans ownership, Data Scientist / ML / MLOps pur,
-  DevOps / SRE / infra pur, finance, RH, sales pur, account manager individuel,
-  régie / ESN, junior, direction dans une structure > 300 personnes
-- Entreprises cibles : startups/scale-ups tech 20-300 pers., SaaS, fintech, marketplace, e-commerce, mobilité, énergie, retail tech, IA
-- Salaire min : {profile["compensation"]["min_gross_annual_eur"]}€ brut/an (hard reject uniquement si explicitement <70k€)
-- Compétences : Agentic AI (Claude/MCP/agents), build d'outils internes, automatisation
-  de process, Python, intégration d'API, SQL/DBT, product discovery, ops management
-- Limite connue : pas un développeur fullstack confirmé (Next.js/React/Kubernetes en
-  apprentissage, compensé par l'IA). Une offre exigeant 5+ ans de dev/ML/infra en
-  prérequis dur est un mauvais fit — le signaler en red flag.
-- Red flags : {", ".join(profile["red_flags"][:4])}
-
-## CE QUI COMPTE LE PLUS — le CONTENU du poste, pas son intitulé
-Cherche activement ces signaux dans la description. Leur présence fait MONTER score_role,
-même si le titre est générique (ex: "Business Operations Manager", "Product Engineer") :
-- outils internes / internal tools / internal product / back-office tooling
-- automatisation de process, workflow automation, n8n / Zapier / Make
-- IA appliquée au métier : agents, LLM, MCP, RAG, GenAI (intégration, pas R&D)
-- build end-to-end, prototypage, "from idea to production", shipping
-- ownership complet, autonomie, petite équipe, lab interne, intrapreneuriat
-- discovery auprès des équipes internes, contact direct avec les utilisateurs
-- connexion d'API, intégrations, data pipelines, SQL au service des ops
-
-À l'inverse, ces signaux font BAISSER score_role même si le titre est prestigieux :
-- rôle essentiellement managérial (piloter une équipe, budget, reporting) sans build
-- pure stratégie / pure analyse sans mise en production
-- prérequis techniques durs (5+ ans ML/PyTorch/Kubernetes/microservices en prod)
-- poste d'IC dans une grande équipe produit, sans périmètre ni autonomie
+{build_profile_block(profile, detailed=True)}
 
 ## OFFRE
 - Titre : {job.get("title", "")}
@@ -323,19 +336,18 @@ même si le titre est générique (ex: "Business Operations Manager", "Product E
 }}
 
 Règles de scoring :
-- hard_reject = true si : hors Belgique SANS remote, rôle KO, salaire explicite <70k€
-- score_role : juge le CONTENU (signaux ci-dessus) avant le titre.
-  - 9-10 = rôle de builder clair : outils internes / automatisation / IA appliquée,
-    ownership end-to-end, autonomie. Le titre peut être n'importe lequel.
-  - 7-8 = forte composante build ou automatisation, mais partielle (ex: 50% reporting,
-    ou product management avec peu de hands-on)
-  - 4-6 = rôle adjacent (ops, data, PM classique) sans signal de build explicite
-  - 0-3 = KO : management pur, dev/ML/infra pur, finance, RH, sales, régie, junior
+- hard_reject = true si : hors du pays SANS remote, rôle KO, salaire explicitement sous le seuil de rejet dur
+- score_role : juge le CONTENU (signaux du profil) avant le titre.
+  - 9-10 = rôle idéal du profil, confirmé par la description. Le titre peut être n'importe lequel.
+  - 7-8 = forte composante build ou automatisation, mais partielle (ex: 50% reporting)
+  - 4-6 = rôle acceptable ou adjacent sans signal de build explicite
+  - 2-4 = rôle faible du profil, sauf si la description révèle un rôle idéal
+  - 0-2 = rôle KO du profil
   - NE PAS pénaliser l'absence de management d'équipe ou de titre "Head of" :
     un rôle d'IC senior avec ownership est exactement la cible.
-- score_company : 10=startup tech mission claire, 7=scale-up/mid-tech, 4=corporate angle tech, 1-3=grand corporate/banque/pharma
-- score_location : 10=Bruxelles/hybride, 7=Belgique <1h, 5=remote, 0=hors Belgique sans remote
-- score_total : (role×0.5 + company×0.3 + location×0.2), arrondi
+- score_company : selon les catégories ENTREPRISES du profil (cibles 8-10, acceptables 5-7, KO 1-3)
+- score_location : 10 = ville préférée ou hybride près de la base, 7 = dans le pays à moins de la durée max, 5 = remote, 0 = hors du pays sans remote
+- score_total : (role×0.5 + company×0.3 + location×0.2), arrondi, puis bonus éventuel de la préférence actuelle (plafonné à 10)
 - recommendation : "GO" si score_total >= 6 et hard_reject=false, "NO GO" sinon
 - dutch_required : "mandatory" si le néerlandais est explicitement requis, "preferred" si mentionné comme un atout, "" si pas mentionné
 - salary_estimate : si non mentionné, estime d'après secteur/taille/séniorité/localisation. Format "X-Yk€ brut/an"
@@ -400,7 +412,7 @@ def score_pass1(jobs: list[dict], verbose: bool = True) -> list[ScoredJob]:
     """
     client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 
-    results = score_pass1_batch(jobs, client)
+    results = score_pass1_batch(jobs, client, load_profile())
 
     scored_list = []
     rejected = 0
@@ -424,7 +436,10 @@ def score_pass1(jobs: list[dict], verbose: bool = True) -> list[ScoredJob]:
                 )
         else:
             scored.reject_reason = ""
-            scored._extra["p1_reason"] = r.get("reason", "")
+        # Motif et décision P1 dans des champs dédiés : la P2 réécrit reject_reason
+        # et hard_reject, mais Résumé P1 / Go P2? doivent rester ceux de la P1.
+        scored._extra["p1_reason"] = scored.reject_reason or r.get("reason", "")
+        scored._extra["p1_go"] = not scored.hard_reject
         scored_list.append(scored)
 
         if verbose:

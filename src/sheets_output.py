@@ -39,7 +39,7 @@ COLUMNS = [
     "Score User",            # score manuel (à remplir)
     "Reco User",             # recommandation manuelle
     "Motif User",            # motif manuel
-    "Statut",               # à remplir manuellement : Postulé / Pas intéressé / En cours
+    "Statut",               # manuel, liste déroulante : À postuler / Postulé / Entretien / Offre reçue / Recalé / Abandonné
     "Comm",                 # commentaire libre
     "URL",
     "Titre",
@@ -192,8 +192,9 @@ SHORTLIST_THRESHOLD = 5
 # Première colonne modifiée par un rescore P1 (colonnes avant = Date ajout, ID, Date offre)
 P1_START_COL = "Date P1"
 
-# Première colonne modifiée par la P2 (les colonnes P1 sont figées après insertion)
-P2_START_COL = "Go P2?"
+# Première colonne modifiée par la P2 (les colonnes P1, Go P2? inclus, ne sont
+# jamais écrites par la P2)
+P2_START_COL = "Date P2"
 
 # Colonnes manuelles — jamais écrasées par le code
 MANUAL_COLUMNS = {"Score User", "Reco User", "Motif User", "Statut", "Comm",
@@ -215,10 +216,17 @@ def job_to_row(job: dict) -> list:
     date_p2 = job.get("date_scoring_p2", "") if scored_p2 else ""
 
     effective_score = job.get("score_total", 0)
-    go_p2 = not is_rejected and effective_score >= SHORTLIST_THRESHOLD
 
-    # Résumé P1 : raison du score fournie par Claude (rejet ou point fort)
-    resume_p1 = job.get("reject_reason", "") or job.get("p1_reason", "")
+    # Go P2? et Résumé P1 sont des sorties de la P1 : jamais dérivées de la P2,
+    # qui réécrit hard_reject / reject_reason / score_total.
+    if "p1_go" in job:
+        go_p2 = job["p1_go"] and (score_p1 or 0) >= SHORTLIST_THRESHOLD
+    else:
+        go_p2 = not is_rejected and (score_p1 or 0) >= SHORTLIST_THRESHOLD
+    if "p1_reason" in job:
+        resume_p1 = job["p1_reason"]
+    else:
+        resume_p1 = "" if scored_p2 or job.get("p2_failed") else job.get("reject_reason", "")
 
     # Résumé P2 : analyse complète Claude, uniquement si P2 réalisée
     resume_p2 = job.get("summary", "") if scored_p2 else ""
@@ -317,7 +325,7 @@ def job_to_p1_updates(job: dict, row_num: int) -> list[dict]:
     p1_start_idx = COLUMNS.index(P1_START_COL)
     p2_start_idx = COLUMNS.index(P2_START_COL)
     updates = []
-    for i in range(p1_start_idx, p2_start_idx + 1):
+    for i in range(p1_start_idx, p2_start_idx):
         if COLUMNS[i] in MANUAL_COLUMNS:
             continue
         col = _col_letter(i)
