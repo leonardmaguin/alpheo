@@ -147,10 +147,14 @@ def build_profile_block(profile: dict, detailed: bool = False) -> str:
         "ENTREPRISES ACCEPTABLES (company 5-7) :\n" + _bullets(comps["acceptable"]),
         "ENTREPRISES KO (company 1-3) :\n" + _bullets(comps["reject"]),
         "",
-        f"LOCALISATION : {loc['required_country']} uniquement, max {loc['max_commute_minutes']} min "
+        f"LOCALISATION : {loc['required_country']}{' en priorité' if loc.get('secondary_areas') else ' uniquement'}, max {loc['max_commute_minutes']} min "
         f"de {ident.get('location', 'Bruxelles')}, villes préférées : {', '.join(loc.get('preferred_cities', []))}. "
         f"Remote / hybride accepté : {'oui' if loc.get('remote_ok') else 'non'}. KO si : {loc.get('reject_if', '')}.",
         f"Exemples de localisations valides : {loc.get('local_examples', '')}",
+        *([
+            f"ZONES SECONDAIRES hors du pays, acceptées sur site (location = {sec['score']}, "
+            f"jamais un KO) : {'; '.join(sec.get('zones', []))}"
+        ] if (sec := loc.get("secondary_areas")) else []),
         "",
         f"SALAIRE : minimum souhaité {pay['min_gross_annual_eur']}€ brut/an, préféré {pay.get('preferred', '')}. "
         f"Rejet dur uniquement si le salaire affiché est explicitement < {pay.get('hard_reject_below_eur', 70000)}€. "
@@ -195,7 +199,8 @@ RÈGLES DE SCORE (0-10) :
 - score = (role×5 + company×3 + location×2) / 10, arrondi, puis bonus éventuel de la
   préférence actuelle (plafonné à 10)
 - location : 10 = ville préférée ou hybride près de la base, 7 = dans le pays à moins
-  de la durée max, 5 = full-remote, 0 = hors du pays sans remote
+  de la durée max, zone secondaire du profil = sa valeur, 5 = full-remote,
+  0 = hors du pays (et hors zones secondaires) sans remote
 - go=true si score>=4 ET pas de KO dur
 
 IMPORTANT — en P1 tu ne vois que le titre : en cas de doute sur un titre ambigu
@@ -205,13 +210,15 @@ L'absence de "Head of" dans le titre n'est PAS un défaut. Un titre qui correspo
 clairement à un rôle faible n'est pas ambigu : note-le dans sa fourchette.
 
 RÈGLES KO DUR (go=false, score=0) :
-- Hors du pays sans mention remote/hybride/full-remote
+- Hors du pays et hors zones secondaires du profil, sans mention remote/hybride/full-remote
 - Rôle clairement KO (liste RÔLES KO)
 - Salaire explicitement sous le seuil de rejet dur
 
 LOCALISATION — tu es le seul juge, pas de pré-filtre Python :
 - Toute ville/commune/code postal du pays est OK (voir les exemples du profil)
-- KO dur uniquement si la localisation est clairement hors du pays ET aucune mention remote/hybride
+- Une ville d'une zone secondaire du profil n'est jamais un KO : location = valeur de la zone
+- KO dur uniquement si la localisation est clairement hors du pays ET hors zones secondaires
+  ET aucune mention remote/hybride
 - Si la localisation OU le titre contient "Remote", "remote", "Télétravail", "Thuiswerk"
   ou "Hybrid", la mention remote EST présente : ce n'est JAMAIS un KO de localisation,
   même hors du pays (ex: "Amsterdam, Netherlands (Remote)" → location=5, ou 9 si freelance)
@@ -336,7 +343,7 @@ def build_pass2_prompt(job: dict, profile: dict) -> str:
 }}
 
 Règles de scoring :
-- hard_reject = true si : hors du pays SANS remote, rôle KO, salaire explicitement sous le seuil de rejet dur
+- hard_reject = true si : hors du pays et hors zones secondaires du profil SANS remote, rôle KO, salaire explicitement sous le seuil de rejet dur
 - score_role : juge le CONTENU (signaux du profil) avant le titre.
   - 9-10 = rôle idéal du profil, confirmé par la description. Le titre peut être n'importe lequel.
   - 7-8 = forte composante build ou automatisation, mais partielle (ex: 50% reporting)
@@ -346,7 +353,7 @@ Règles de scoring :
   - NE PAS pénaliser l'absence de management d'équipe ou de titre "Head of" :
     un rôle d'IC senior avec ownership est exactement la cible.
 - score_company : selon les catégories ENTREPRISES du profil (cibles 8-10, acceptables 5-7, KO 1-3)
-- score_location : 10 = ville préférée ou hybride près de la base, 7 = dans le pays à moins de la durée max, 5 = remote, 0 = hors du pays sans remote
+- score_location : 10 = ville préférée ou hybride près de la base, 7 = dans le pays à moins de la durée max, zone secondaire du profil = sa valeur, 5 = remote, 0 = hors du pays (et hors zones secondaires) sans remote
 - score_total : (role×0.5 + company×0.3 + location×0.2), arrondi, puis bonus éventuel de la préférence actuelle (plafonné à 10)
 - recommendation : "GO" si score_total >= 6 et hard_reject=false, "NO GO" sinon
 - dutch_required : "mandatory" si le néerlandais est explicitement requis, "preferred" si mentionné comme un atout, "" si pas mentionné

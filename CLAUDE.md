@@ -228,7 +228,7 @@ Le candidat cible les rôles où il construit lui-même des outils/produits inte
 - **Entreprises cibles** : PME/scale-up retail / e-commerce / distribution 50-300 pers., startup/scale-up tech 20-300 pers., entreprise tech 300-1000 pers. avec équipe interne autonome, SaaS, fintech, marketplace, mobilité, énergie, retail tech, IA
 - **Contrat** : CDI ou freelance / mission longue (convertible en CDI) — régie / ESN toujours rejetée. **Préférence temporaire (depuis 2026-12-10)** : freelance à temps partiel ou freelance full remote, bonus +1 au score (`contract_types.current_preference`)
 - **Salaire minimum** : 80k€ brut/an (hard reject si explicitement < 70k€) — le marché Product Builder BE se situe souvent entre 75k et 110k
-- **Localisation** : Belgique (max 1h Bruxelles) ; remote / hybride accepté, y compris un poste ou une mission 100 % remote basé hors de Belgique
+- **Localisation** : Belgique (max 1h Bruxelles) en priorité ; Lille et Paris acceptés sur site depuis 2026-12-11 (`location.secondary_areas`, location = 6, jamais un KO) ; remote / hybride accepté, y compris un poste ou une mission 100 % remote basé hors de Belgique
 
 ## Points techniques importants
 
