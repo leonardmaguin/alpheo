@@ -14,6 +14,12 @@ Alpheo/
 ├── credentials.json           # OAuth Google (ne pas committer)
 ├── token.json                 # Token OAuth généré automatiquement (ne pas committer)
 ├── logs/                      # Un fichier .log par exécution (gitignored) — cf. src/run_log.py
+├── cv/                        # CV (gitignorés : *.docx, *.pdf)
+│   ├── base/                  # CV de base : Business Systems (défaut) et General Manager (postes de direction)
+│   └── generated/             # Un dossier par candidature : AAAA-MM-JJ Entreprise/CV - Leonard Maguin.pdf (+ .docx)
+├── calls/                     # Enregistrements d'appels et transcriptions (gitignored)
+├── tools/
+│   └── transcribe.py          # Transcription locale d'un appel (faster-whisper) → calls/xxx.txt
 └── src/
     ├── gmail_collector.py     # Lecture des alertes LinkedIn depuis Gmail
     ├── scorer.py              # Scoring deux passes via Claude API (Haiku)
@@ -119,6 +125,13 @@ python main.py --test-one https://www.linkedin.com/jobs/view/4379033220/
 
 # Générer les réponses aux questions Q1/Q2/Q3 d'une offre
 python main.py --answer-questions 4379033220
+
+# Générer le prompt d'adaptation du CV pour une offre (onglet "Adapt CV")
+# Le CV de base à joindre est choisi selon le titre du poste (pick_base_cv)
+python main.py --adapt-cv 4379033220
+
+# Transcrire un enregistrement d'appel (local, ~1,7x la durée de l'appel)
+python tools/transcribe.py calls/appel.m4a --language en
 ```
 
 ---

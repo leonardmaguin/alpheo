@@ -136,7 +136,13 @@ python main.py --adapt-cv 4379033220
 
 Crée un prompt complet dans l'onglet "Adapt CV" du Sheets (contexte offre + profile_memo.md).
 Ensuite : ouvre l'onglet "Adapt CV", copie le prompt, colle-le dans l'interface Claude
-avec **Master Resume.docx en pièce jointe** — Claude retourne le CV adapté en .docx.
+avec **le CV de base indiqué par la commande** en pièce jointe — Claude retourne le CV adapté en .docx.
+
+Le CV de base est choisi selon le titre du poste (`pick_base_cv()` dans `main.py`) :
+`cv/base/CV - General Manager.docx` pour les postes de direction générale / opérations
+(General Manager, COO, Head of Operations…), `cv/base/CV - Business Systems.docx` sinon.
+Ranger le CV adapté dans `cv/generated/AAAA-MM-JJ Entreprise/CV - Leonard Maguin.pdf`
+(+ le .docx), sous un nom neutre puisque c'est le fichier que voit le recruteur.
 
 ---
 

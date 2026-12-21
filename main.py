@@ -13,6 +13,7 @@ import os
 import sys
 import argparse
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from dotenv import load_dotenv
@@ -466,11 +467,31 @@ def run_answer_questions(linkedin_id: str):
             print(f"  → {r}")
 
 
+CV_BASE_DIR = Path(__file__).parent / "cv" / "base"
+CV_BUSINESS_SYSTEMS = CV_BASE_DIR / "CV - Business Systems.docx"
+CV_GENERAL_MANAGER = CV_BASE_DIR / "CV - General Manager.docx"
+# Titres de direction générale / opérations : on part alors du CV General Manager.
+# Tous les autres rôles (Business Systems, AI, Product Builder…) partent du CV Business Systems.
+GENERAL_MANAGER_TITLE_KEYWORDS = (
+    "general manager", "managing director", "country manager", "ceo", "coo",
+    "chief operating", "head of operations", "director of operations", "vp operations",
+    "directeur général", "directeur des opérations",
+)
+
+
+def pick_base_cv(title: str) -> Path:
+    """CV de base à joindre au prompt d'adaptation, selon le titre du poste."""
+    t = title.lower()
+    if any(re.search(rf"\b{re.escape(k)}\b", t) for k in GENERAL_MANAGER_TITLE_KEYWORDS):
+        return CV_GENERAL_MANAGER
+    return CV_BUSINESS_SYSTEMS
+
+
 def run_adapt_cv(linkedin_id: str):
     """
     Lit le contexte de l'offre depuis le Sheets + profile_memo.md,
-    compose un prompt d'adaptation CV prêt à coller dans l'interface Claude avec Master Resume.docx,
-    et l'écrit dans l'onglet 'Adapt CV' du Sheets.
+    compose un prompt d'adaptation CV prêt à coller dans l'interface Claude avec le CV de base
+    choisi par pick_base_cv() (cv/base/), et l'écrit dans l'onglet 'Adapt CV' du Sheets.
     """
     service = get_sheets_service()
     sid = get_or_create_spreadsheet(service, SPREADSHEET_ID)
@@ -521,6 +542,9 @@ def run_adapt_cv(linkedin_id: str):
     location = get_location(target_data)
 
     print(f"[Adapt CV] Offre trouvée : {title} @ {company} (ligne {target_row})")
+    base_cv = pick_base_cv(title)
+    if not base_cv.exists():
+        print(f"[Adapt CV] Attention : CV de base introuvable ({base_cv})")
 
     # Lecture du profile_memo.md
     memo_path = Path(__file__).parent / "profile_memo.md"
@@ -529,7 +553,7 @@ def run_adapt_cv(linkedin_id: str):
     # Composition du prompt
     now = now_stamp()
     prompt = f"""Tu es un expert en recrutement et en rédaction de CV.
-Je t'envoie mon CV (Master Resume.docx en pièce jointe) et le contexte d'une offre d'emploi.
+Je t'envoie mon CV ({base_cv.name} en pièce jointe) et le contexte d'une offre d'emploi.
 Adapte mon CV à cette offre en :
 1. Reformulant le titre et l'accroche pour matcher le rôle et l'entreprise
 2. Réordonnant et reformulant les bullet points de chaque expérience pour mettre en avant ce qui est le plus pertinent pour ce poste
@@ -600,7 +624,7 @@ Génère le CV adapté en .docx en respectant strictement les contraintes ci-des
 
     print(f"[Adapt CV] Prompt écrit dans l'onglet 'Adapt CV' du Sheets.")
     print(f"[Adapt CV] Ouvre le Sheets, va dans l'onglet 'Adapt CV', copie le prompt de la ligne '{label}',")
-    print(f"           colle-le dans l'interface Claude avec Master Resume.docx en pièce jointe.")
+    print(f"           colle-le dans l'interface Claude avec ce CV en pièce jointe : {base_cv}")
     print(f"[Adapt CV] {sheets_url}")
 
 
