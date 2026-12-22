@@ -101,6 +101,25 @@ def load_profile() -> dict:
 MODEL_P1, EFFORT_P1 = "claude-haiku-5-5", "low"
 MODEL_P2, EFFORT_P2 = "claude-sonnet-5-6", "high"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Au-delà d'environ 21 000 tokens, le SDK exige le streaming pour un appel
+# (« Streaming is required… ») : le budget doublé à chaque essai est plafonné ici.
+MAX_TOKENS_CAP = 20000
+
+# Erreurs définitives : réessayer ne sert à rien (limite de dépense atteinte,
+# clé invalide, requête mal formée…). Les 429 / 5xx sont déjà réessayés par le SDK.
+FATAL_API_ERRORS = (
+    anthropic.BadRequestError, anthropic.AuthenticationError,
+    anthropic.PermissionDeniedError, anthropic.NotFoundError,
+)
+
+
+def explain_api_error(e: Exception) -> str:
+    """Message lisible pour les erreurs API fréquentes."""
+    msg = str(e)
+    if "usage limits" in msg:
+        return ("limite de dépense de l'organisation Anthropic atteinte — appels Claude bloqués. "
+                "Relever le plafond dans la Console (Settings → Limits) ou attendre la date indiquée : " + msg[-160:])
+    return msg
 
 
 def _call_json(client: anthropic.Anthropic, *, model: str, effort: str, schema: dict,
@@ -113,6 +132,7 @@ def _call_json(client: anthropic.Anthropic, *, model: str, effort: str, schema: 
     max_tokens inclut la réflexion du modèle : prévoir large (seul l'usage réel est facturé).
     """
     kwargs = {"system": system} if system else {}
+    max_tokens = min(max_tokens, MAX_TOKENS_CAP)
     output_config = {"effort": effort, "format": {"type": "json_schema", "schema": schema}}
     if model.startswith(("claude-sonnet-5-5", "claude-sonnet-5-6")):
         message = client.beta.messages.create(
@@ -367,6 +387,9 @@ def score_pass1_batch(jobs: list[dict], client: anthropic.Anthropic, profile: di
                 break
             except Exception as e:
                 last_err = e
+                if isinstance(e, FATAL_API_ERRORS):
+                    last_err = Exception(explain_api_error(e))
+                    break
                 if attempt < 2:
                     print(f"[Scorer/P1] Batch ({i}-{i+batch_size}) échec ({e}) — retry {attempt + 1}/2")
                     import time as _t
@@ -472,6 +495,8 @@ def score_pass2_single(job: dict, profile: dict, client: anthropic.Anthropic) ->
                 break
             except (ValueError, anthropic.APIError) as e:
                 last_err = e
+                if isinstance(e, FATAL_API_ERRORS):
+                    raise Exception(explain_api_error(e)) from e
                 if attempt < 2:
                     print(f"[Scorer/P2] '{job.get('title')}' échec ({e}) — retry {attempt + 1}/2")
                     time.sleep(5 * (attempt + 1))
