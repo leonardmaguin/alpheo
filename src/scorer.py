@@ -6,6 +6,7 @@ Score les offres d'emploi avec Claude en deux passes :
 
 import os
 import json
+import time
 import yaml
 
 import anthropic
@@ -90,16 +91,89 @@ def load_profile() -> dict:
         return yaml.safe_load(f)
 
 
-def _parse_json_array(raw: str) -> list:
-    start = raw.find("[")
-    end = raw.rfind("]") + 1
-    return json.loads(raw[start:end])
+# Haiku 5.5 : 10x moins cher que Haiku 4.5 et meilleur en suivi de consignes.
+# Il réfléchit avant de répondre (thinking adaptatif, toujours actif) ; l'effort
+# règle combien. P1 = tri sur le titre, volume élevé → low. P2 = jugement fin
+# sur la description complète → high. Si la P2 manque de finesse, passer
+# MODEL_P2 à "claude-sonnet-5-5" (~20x le prix de Haiku 5.5, quelques $/mois ici).
+MODEL_P1, EFFORT_P1 = "claude-haiku-5-5", "low"
+MODEL_P2, EFFORT_P2 = "claude-haiku-5-5", "high"
 
 
-def _parse_json_object(raw: str) -> dict:
-    start = raw.find("{")
-    end = raw.rfind("}") + 1
-    return json.loads(raw[start:end])
+def _call_json(client: anthropic.Anthropic, *, model: str, effort: str, schema: dict,
+               max_tokens: int, messages: list, system: str | None = None) -> dict:
+    """
+    Appel Claude en sorties structurées (output_config.format) : la réponse est
+    forcément un JSON conforme au schéma, sans texte ni markdown autour.
+    Lève une erreur explicite si la réponse est tronquée, refusée ou vide —
+    au lieu du cryptique « Expecting value: line 1 column 1 (char 0) ».
+    max_tokens inclut la réflexion du modèle : prévoir large (seul l'usage réel est facturé).
+    """
+    kwargs = {"system": system} if system else {}
+    message = client.messages.create(
+        model=model,
+        max_tokens=max_tokens,
+        messages=messages,
+        output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+        **kwargs,
+    )
+    raw = next((b.text for b in message.content if b.type == "text"), "").strip()
+    if message.stop_reason == "max_tokens":
+        raise ValueError(f"réponse tronquée (max_tokens={max_tokens} atteint, {len(raw)} car. reçus)")
+    if message.stop_reason == "refusal":
+        raise ValueError("refus de Claude (stop_reason=refusal)")
+    if not raw:
+        raise ValueError(f"réponse vide (stop_reason={message.stop_reason})")
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"JSON illisible ({e}) — début : {raw[:150]!r}") from e
+
+
+P1_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "offers": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "score": {"type": "number"},
+                    "go": {"type": "boolean"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["id", "score", "go", "reason"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["offers"],
+    "additionalProperties": False,
+}
+
+_P2_STRING_FIELDS = [
+    "reject_reason", "salary_estimate", "company_size", "company_funding",
+    "company_description", "strengths", "red_flags", "summary",
+]
+P2_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "hard_reject": {"type": "boolean"},
+        "score_role": {"type": "number"},
+        "score_company": {"type": "number"},
+        "score_location": {"type": "number"},
+        "score_total": {"type": "number"},
+        "recommendation": {"type": "string", "enum": ["GO", "NO GO"]},
+        "dutch_required": {"type": "string", "enum": ["mandatory", "preferred", ""]},
+        **{f: {"type": "string"} for f in _P2_STRING_FIELDS},
+    },
+    "required": [
+        "hard_reject", "score_role", "score_company", "score_location", "score_total",
+        "recommendation", "dutch_required", *_P2_STRING_FIELDS,
+    ],
+    "additionalProperties": False,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -224,9 +298,9 @@ LOCALISATION — tu es le seul juge, pas de pré-filtre Python :
   même hors du pays (ex: "Amsterdam, Netherlands (Remote)" → location=5, ou 9 si freelance)
 - En cas de doute (ville ambiguë, localisation vide), NE PAS rejeter — location=5
 
-Réponds UNIQUEMENT avec un array JSON, une ligne par offre, AUCUN texte autour.
+Réponds avec un objet JSON {{"offers": [...]}} contenant une entrée par offre :
 Ajoute TOUJOURS un champ "reason" (5-8 mots max) : cause du rejet ou raison principale du score élevé :
-[{{"id":"...","score":7,"go":true,"reason":"Head of Business Systems, PME retail Bruxelles"}},{{"id":"...","score":2,"go":false,"reason":"Rôle dev pur, hors profil"}},...]"""
+{{"offers": [{{"id":"...","score":7,"go":true,"reason":"Head of Business Systems, PME retail Bruxelles"}},{{"id":"...","score":2,"go":false,"reason":"Rôle dev pur, hors profil"}},...]}}"""
 
 
 def score_pass1_batch(jobs: list[dict], client: anthropic.Anthropic, profile: dict) -> dict[str, dict]:
@@ -258,18 +332,19 @@ def score_pass1_batch(jobs: list[dict], client: anthropic.Anthropic, profile: di
         last_err = None
         for attempt in range(3):
             try:
-                message = client.messages.create(
-                    model="claude-haiku-4-5-20251001",
-                    # ~40 tokens par offre en JSON compact, mais Haiku renvoie parfois du JSON
-                    # indenté (~60/offre) : un budget serré tronque la réponse avant le "]" final.
-                    max_tokens=len(batch_lines) * 90 + 200,
+                # ~60 tokens par offre en JSON compact, plus la réflexion du modèle.
+                # Seuls les tokens produits sont facturés : un budget large ne coûte
+                # rien et évite la troncature (cause des « Expecting value » passés).
+                # Doublé à chaque nouvel essai.
+                parsed = _call_json(
+                    client,
+                    model=MODEL_P1,
+                    effort=EFFORT_P1,
+                    schema=P1_SCHEMA,
+                    max_tokens=(len(batch_lines) * 150 + 4000) * (attempt + 1),
                     system=system_prompt,
-                    messages=[{"role": "user", "content": user_msg}]
-                )
-                raw = message.content[0].text.strip()
-                if not raw:
-                    raise ValueError("réponse vide de Claude")
-                parsed = _parse_json_array(raw)
+                    messages=[{"role": "user", "content": user_msg}],
+                )["offers"]
                 for item in parsed:
                     results[item["id"]] = {
                         "score": item.get("score", 0),
@@ -369,15 +444,27 @@ def score_pass2_single(job: dict, profile: dict, client: anthropic.Anthropic) ->
     scored = ScoredJob.from_job_dict(job)
 
     try:
-        message = client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=1500,
-            messages=[{"role": "user", "content": build_pass2_prompt(job, profile)}]
-        )
-        raw = message.content[0].text.strip()
-        if not raw:
-            raise ValueError("Réponse vide de Claude")
-        result = _parse_json_object(raw)
+        # 3 essais : le SDK réessaie déjà les 429/5xx, ceci couvre les réponses
+        # tronquées ou illisibles (budget doublé à chaque essai).
+        last_err = None
+        for attempt in range(3):
+            try:
+                result = _call_json(
+                    client,
+                    model=MODEL_P2,
+                    effort=EFFORT_P2,
+                    schema=P2_SCHEMA,
+                    max_tokens=10000 * (attempt + 1),
+                    messages=[{"role": "user", "content": build_pass2_prompt(job, profile)}],
+                )
+                break
+            except (ValueError, anthropic.APIError) as e:
+                last_err = e
+                if attempt < 2:
+                    print(f"[Scorer/P2] '{job.get('title')}' échec ({e}) — retry {attempt + 1}/2")
+                    time.sleep(5 * (attempt + 1))
+        else:
+            raise last_err
 
         scored.hard_reject = result.get("hard_reject", False)
         scored.reject_reason = result.get("reject_reason", "")

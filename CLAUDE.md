@@ -266,6 +266,8 @@ Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variati
 
 ### Scoring — deux passes
 
+**Modèle (depuis 2026-12-22)** : `claude-haiku-5-5` pour les deux passes (`MODEL_P1` / `MODEL_P2` en tête de `scorer.py`), effort `low` en P1 et `high` en P2. Réponses en **sorties structurées** (`output_config.format`, schémas `P1_SCHEMA` / `P2_SCHEMA`) : JSON toujours valide. `_call_json()` signale clairement une réponse tronquée (`max_tokens`), refusée ou vide. Si la P2 manque de finesse, passer `MODEL_P2` à `claude-sonnet-5-5`.
+
 **Passe 1 (batch)**
 - 1 seul appel Claude pour toutes les offres (batches de 50, `time.sleep(3)` entre batches)
 - Input : titre | entreprise | localisation | salaire
@@ -275,7 +277,7 @@ Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variati
 
 **Passe 2 (individuel)**
 - 1 appel Claude par offre, 5 workers en parallèle
-- Input : profil complet + description complète (non tronquée), `max_tokens=1500`
+- Input : profil complet + description complète (non tronquée), `max_tokens=10000` (réflexion incluse, doublé à chaque essai, 3 essais)
 - Output JSON : `{hard_reject, score_role, score_company, score_location, score_total, recommendation, dutch_required, salary_estimate, company_size, company_funding, company_description, strengths, red_flags, summary}`
 - Déclenché si : score P1 >= 5 **et** description disponible (> 150 chars)
 - En cas d'erreur Claude (429, timeout) : `p2_failed=True` → ligne non écrasée dans le Sheets

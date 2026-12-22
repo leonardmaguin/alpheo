@@ -896,25 +896,51 @@ def main():
             json.dump(all_jobs_dict, f, ensure_ascii=False, indent=2)
         print(f"     → JSON sauvegardé : {args.output_json}")
 
-    # --- Résumé final ---
-    print("\n" + "=" * 60)
-    print("RÉSUMÉ — Offres shortlistées (Go P2? = GO)")
-    print("=" * 60)
-    top = [j for j in all_jobs_dict if j.get("score_total", 0) >= ENRICHMENT_THRESHOLD and not j.get("hard_reject")]
-    top.sort(key=lambda x: x.get("score_total", 0), reverse=True)
+    _print_run_summary(all_jobs_dict)
 
-    if top:
-        for j in top:
+
+def _print_run_summary(jobs: list[dict]) -> None:
+    """
+    Résumé des offres de CE run (pas de tout le Sheets), en deux blocs :
+    celles jugées en P2 sur la description, et celles qui n'ont qu'un score P1
+    (titre seul) en attente de P2 — à reprendre avec --rescore-p2.
+    """
+    def _bar(score) -> str:
+        n = max(0, min(10, int(round(score or 0))))
+        return "█" * n + "░" * (10 - n)
+
+    p2_done = [j for j in jobs if j.get("scored_p2")
+               and not j.get("hard_reject") and j.get("score_total", 0) >= ENRICHMENT_THRESHOLD]
+    p2_pending = [j for j in jobs if not j.get("scored_p2") and j.get("p1_go", not j.get("hard_reject"))
+                  and j.get("score_p1", j.get("score_total", 0)) >= ENRICHMENT_THRESHOLD]
+    p2_done.sort(key=lambda x: x.get("score_total", 0), reverse=True)
+    p2_pending.sort(key=lambda x: x.get("score_p1", x.get("score_total", 0)), reverse=True)
+
+    print("\n" + "=" * 60)
+    print(f"RÉSUMÉ DU RUN — Shortlist P2 ({len(p2_done)} offre(s), score P2 >= {ENRICHMENT_THRESHOLD})")
+    print("=" * 60)
+    if p2_done:
+        for j in p2_done:
             score = j.get("score_total", 0)
-            score_int = int(round(score))
-            bar = "█" * score_int + "░" * (10 - score_int)
-            print(f"  {bar} {score}/10 — {j.get('title')} @ {j.get('company')}")
+            print(f"  {_bar(score)} {score}/10 — {j.get('title')} @ {j.get('company')}")
             print(f"           {j.get('summary', '')[:120]}")
             print(f"           {j.get('url', '')}")
             print()
     else:
-        print("  Aucune offre shortlistée.")
+        print("  Aucune offre retenue en P2.\n")
 
+    print("-" * 60)
+    print(f"EN ATTENTE DE P2 — score P1 seul, sur le titre ({len(p2_pending)} offre(s))")
+    print("-" * 60)
+    if p2_pending:
+        for j in p2_pending:
+            score = j.get("score_p1", j.get("score_total", 0))
+            note = "  [P2 en erreur]" if j.get("p2_failed") else ""
+            print(f"  P1 {score}/10 — {j.get('title')} @ {j.get('company')}{note}")
+            print(f"           {j.get('url', '')}")
+        print("\n  → python main.py --rescore-p2 --rescore-min-score 5")
+    else:
+        print("  Aucune.")
     print("=" * 60)
 
 
