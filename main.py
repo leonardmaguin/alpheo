@@ -234,14 +234,19 @@ def run_rescore_p1():
 
 
 def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False, only_id: str = "",
-                   from_date: str = "", check_online: bool = True, dry_run: bool = False):
+                   from_date: str = "", check_online: bool = True, mode: str = "run"):
     """
     Récupère depuis le Sheets les lignes éligibles, les enrichit et les rescore en P2.
     only_id      : si fourni, cible uniquement la ligne avec cet ID LinkedIn (implique force=True).
     from_date    : AAAA-MM-JJ — ignore les offres dont la Date offre est antérieure.
-    check_online : ignore les offres fermées ou supprimées sur LinkedIn (vérification gratuite).
-    dry_run      : affiche le décompte (crédits RapidAPI, coût Claude) sans rien appeler ni écrire.
+    check_online : vérifie sur LinkedIn (gratuit) que l'offre est encore ouverte.
+    mode :
+      "count" : décompte instantané depuis le Sheets, sans vérification LinkedIn ni écriture
+      "check" : vérifie sur LinkedIn et écrit Statut offre (Ouverte / Fermée / Supprimée), puis décompte
+      "run"   : vérifie (sauf vérification de moins de 24 h), écrit le statut, enrichit et score en P2
     """
+    from sheets_output import _linkedin_id, mark_offer_status, OFFER_STATUS_OPEN, offer_check_is_fresh
+
     service = get_sheets_service()
     sid = get_or_create_spreadsheet(service, SPREADSHEET_ID)
 
@@ -261,24 +266,24 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
         idx = COLUMNS.index(name)
         return lambda row: row[idx] if idx < len(row) else ""
 
+    get_score_p1     = col("Score P1 /10")
+    get_date_p2      = col("Date P2")
+    get_url          = col("URL")
+    get_title        = col("Titre")
+    get_company      = col("Entreprise")
+    get_location     = col("Localisation")
+    get_salary       = col("Salaire affiché")
+    get_email_date   = col("Date offre")
     get_offer_status = col("Statut offre")
+    get_status_date  = col("Date statut offre")
+
     already_gone = 0
-    get_score_p1   = col("Score P1 /10")
-    get_date_p2    = col("Date P2")
-    get_url        = col("URL")
-    get_title      = col("Titre")
-    get_company    = col("Entreprise")
-    get_location   = col("Localisation")
-    get_salary     = col("Salaire affiché")
-    get_email_date = col("Date offre")
-
-    from sheets_output import _linkedin_id
-
     to_rescore = []
     for i, row in enumerate(rows):
         score_p1_raw = get_score_p1(row)
         date_p2 = get_date_p2(row)
         url = get_url(row)
+        status = get_offer_status(row)
 
         if only_id:
             if _linkedin_id(url) != only_id:
@@ -298,9 +303,9 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
             # Sans date, on ne peut pas garantir que l'offre est récente → ignorée.
             if from_date and get_email_date(row)[:10] < from_date:
                 continue
-            # Déjà constatée fermée ou supprimée lors d'un rescore précédent : ni
-            # revérifiée ni rescorée (--rescore-id passe outre).
-            if get_offer_status(row):
+            # Déjà constatée fermée ou supprimée : une offre close ne rouvre pas,
+            # ni revérifiée ni rescorée (--rescore-id passe outre).
+            if status and status != OFFER_STATUS_OPEN:
                 already_gone += 1
                 continue
         try:
@@ -317,6 +322,8 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
             "location": get_location(row),
             "salary": get_salary(row),
             "email_date": get_email_date(row),
+            "offer_status": status,
+            "offer_status_date": get_status_date(row),
             "description": "",
             "source": "sheets_rescore",
             "collected_at": "",
@@ -332,34 +339,48 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
 
     # Offres fermées ou supprimées sur LinkedIn : inutile de payer un crédit RapidAPI
     # et un appel Claude pour une offre à laquelle on ne peut plus postuler.
-    if check_online and not only_id:
+    # Chaque vérification est écrite dans le Sheets (Ouverte comprise) : une offre
+    # vue ouverte il y a moins de 24 h n'est pas revérifiée par le run qui suit.
+    if mode != "count" and check_online and not only_id:
         from job_api import check_linkedin_statuses
-        print(f"\n[Rescore P2] Vérification en ligne sur LinkedIn ({len(to_rescore)} offres, gratuit)...")
-        statuses = check_linkedin_statuses(to_rescore)
-        gone = [j for j in to_rescore if statuses.get(j["url"]) in ("closed", "removed")]
-        unknown = sum(1 for j in to_rescore if statuses.get(j["url"]) == "unknown")
+        if mode == "check":
+            to_check = to_rescore
+        else:
+            to_check = [j for j in to_rescore
+                        if not (j["offer_status"] == OFFER_STATUS_OPEN and offer_check_is_fresh(j["offer_status_date"]))]
+            if len(to_check) < len(to_rescore):
+                print(f"[Rescore P2] {len(to_rescore) - len(to_check)} offre(s) vérifiée(s) ouverte(s) il y a moins de 24 h — pas revérifiée(s)")
+        statuses = {}
+        if to_check:
+            print(f"\n[Rescore P2] Vérification sur LinkedIn ({len(to_check)} offres, gratuit, ~1 s/offre)...")
+            statuses = check_linkedin_statuses(to_check)
+        gone = [j for j in to_check if statuses.get(j["url"]) in ("closed", "removed")]
+        unknown = sum(1 for j in to_check if statuses.get(j["url"]) == "unknown")
+        opened = sum(1 for j in to_check if statuses.get(j["url"]) == "online")
+        if to_check:
+            print(f"[Rescore P2] Résultat : {opened} ouverte(s), {len(gone)} fermée(s)/supprimée(s), {unknown} inconnue(s)")
         if gone:
-            print(f"[Rescore P2] {len(gone)} offre(s) plus en ligne, ignorées :")
+            print(f"[Rescore P2] Offres plus en ligne, ignorées :")
             for j in gone:
                 label = "fermée" if statuses[j["url"]] == "closed" else "supprimée"
-                print(f"  {label:9} | ligne {j['sheet_row']} | {j['title']} @ {j['company']}")
+                print(f"  {label:9} | ligne {j['sheet_row']} | {j.get('email_date','')[:10]} | {j['title']} @ {j['company']}")
         if unknown:
-            print(f"[Rescore P2] {unknown} offre(s) au statut inconnu (LinkedIn n'a pas répondu) — conservées")
-        if gone:
-            if dry_run:
-                print(f"[Rescore P2] --dry-run : statut non écrit (le serait dans les colonnes Statut offre / Date / Motif)")
-            else:
-                from sheets_output import mark_offer_status
-                n = mark_offer_status(service, sid, [(j["sheet_row"], statuses[j["url"]]) for j in gone])
-                print(f"[Rescore P2] {n} ligne(s) marquée(s) dans le Sheets (Statut offre, Date statut offre, Motif statut offre)")
+            print(f"[Rescore P2] {unknown} offre(s) au statut inconnu (LinkedIn n'a pas répondu) — conservées, non marquées")
+        marks = [(j["sheet_row"], statuses[j["url"]]) for j in to_check
+                 if statuses.get(j["url"]) in ("online", "closed", "removed")]
+        if marks:
+            n = mark_offer_status(service, sid, marks)
+            print(f"[Rescore P2] {n} ligne(s) mises à jour dans le Sheets (Statut offre, Date statut offre, Motif statut offre)")
         to_rescore = [j for j in to_rescore if j not in gone]
         if not to_rescore:
             print("[Rescore P2] Aucune offre encore en ligne.")
             return
 
-    print(f"\n[Rescore P2] {len(to_rescore)} offre(s) à traiter :")
-    for j in to_rescore:
-        print(f"  ligne {j['sheet_row']} | P1 {j['score_p1']}/10 | {j.get('email_date','')[:10]} | {j['title']} @ {j['company']}")
+    if mode != "run" or len(to_rescore) <= 60:
+        print(f"\n[Rescore P2] {len(to_rescore)} offre(s) à traiter :")
+        for j in to_rescore:
+            st = f" | {j['offer_status'] or 'non vérifiée'}" if mode == "count" else ""
+            print(f"  ligne {j['sheet_row']} | P1 {j['score_p1']}/10 | {j.get('email_date','')[:10]}{st} | {j['title']} @ {j['company']}")
 
     # Décompte : seules les offres absentes du cache consomment un crédit RapidAPI
     from job_api import get_api_cache
@@ -370,13 +391,17 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
     credits_used = need_credit if enrich_limit is None else min(need_credit, enrich_limit)
     print(f"\n[Rescore P2] Décompte :")
     print(f"  {len(to_rescore)} offre(s) à scorer en P2 ({MODEL_P2})")
+    if mode == "count":
+        verified = sum(1 for j in to_rescore if j["offer_status"] == OFFER_STATUS_OPEN)
+        print(f"  dont {verified} vérifiée(s) ouverte(s), {len(to_rescore) - verified} jamais vérifiée(s) sur LinkedIn"
+              f" (--check-offer-open pour écarter les fermées)")
     print(f"  {cached} déjà dans le cache API (0 crédit)")
     print(f"  {need_credit} à enrichir via RapidAPI → {credits_used} crédit(s) utilisé(s)"
           + (f" (plafonné par --enrich-limit {enrich_limit})" if enrich_limit is not None and need_credit > enrich_limit else ""))
     print(f"  Coût Claude estimé : ~{0.04 * (cached + credits_used):.2f} $ (~0,04 $ par offre)")
     print(f"  Crédits restants ce mois-ci : python main.py --api-quota")
-    if dry_run:
-        print("\n[Rescore P2] --dry-run : rien n'a été appelé ni écrit.")
+    if mode != "run":
+        print(f"\n[Rescore P2] Aucune offre enrichie ni scorée. Pour lancer : même commande avec --rescore-p2 à la place de --{'count-only' if mode == 'count' else 'check-offer-open'}")
         return
 
     # Enrichissement
@@ -717,8 +742,12 @@ def main():
                         help="--rescore-p2 : ignore les offres dont la Date offre est antérieure")
     parser.add_argument("--no-online-check", action="store_true",
                         help="--rescore-p2 : ne vérifie pas sur LinkedIn si l'offre est encore en ligne")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="--rescore-p2 : affiche le nombre d'offres et de crédits sans rien appeler ni écrire")
+    parser.add_argument("--count-only", action="store_true",
+                        help="Décompte instantané des offres que --rescore-p2 traiterait (crédits RapidAPI, coût Claude), "
+                             "sans vérification LinkedIn ni écriture. Mêmes filtres que --rescore-p2")
+    parser.add_argument("--check-offer-open", action="store_true",
+                        help="Vérifie sur LinkedIn (gratuit) que les offres sont encore ouvertes et écrit Statut offre, "
+                             "puis affiche le décompte — sans enrichir ni scorer. Mêmes filtres que --rescore-p2")
     parser.add_argument("--rescore-p1", action="store_true",
                         help="Score en P1 toutes les lignes du Sheets dont Date P1 est vide (sans collecter les emails)")
     parser.add_argument("--p1-only", action="store_true",
@@ -733,7 +762,7 @@ def main():
 
     mode = next(
         (name for name in ("answer_questions", "adapt_cv", "api_quota", "rescore_p1",
-                           "rescore_p2", "rescore_id", "test_one", "test")
+                           "count_only", "check_offer_open", "rescore_p2", "rescore_id", "test_one", "test")
          if getattr(args, name, None)),
         "scan",
     ).replace("_", "-")
@@ -771,7 +800,7 @@ def main():
         run_rescore_p1()
         return
 
-    if args.rescore_p2 or args.rescore_id:
+    if args.rescore_p2 or args.rescore_id or args.count_only or args.check_offer_open:
         if args.rescore_from_date:
             try:
                 datetime.strptime(args.rescore_from_date, "%Y-%m-%d")
@@ -785,7 +814,7 @@ def main():
             only_id=args.rescore_id,
             from_date=args.rescore_from_date,
             check_online=not args.no_online_check,
-            dry_run=args.dry_run,
+            mode="count" if args.count_only else "check" if args.check_offer_open else "run",
         )
         return
 

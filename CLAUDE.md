@@ -107,15 +107,18 @@ python main.py --rescore-id 4379033220
 # Ignorer les offres plus anciennes qu'une date (col C, Date offre)
 python main.py --rescore-p2 --rescore-from-date 2026-12-01
 
-# Décompte à blanc : nb d'offres, crédits RapidAPI, coût Claude — rien n'est appelé ni écrit
-python main.py --rescore-p2 --rescore-min-score 7 --rescore-from-date 2026-12-01 --dry-run
+# Décompte instantané (mêmes filtres) : nb d'offres, crédits RapidAPI, coût Claude — rien n'est vérifié ni écrit
+python main.py --count-only --rescore-min-score 7 --rescore-from-date 2026-12-01
+
+# Vérifier sur LinkedIn que les offres sont encore ouvertes, écrire Statut offre, afficher le décompte — sans enrichir ni scorer
+python main.py --check-offer-open --rescore-min-score 5
 ```
 
 **Quand l'utiliser :** après des erreurs 429 Claude en P2, après correction du prompt P2, ou pour scorer des offres ajoutées sans P2.
 
 - Lit les lignes du Sheets avec Score P1 >= min_score **et Date P2 vide** (sauf avec `--rescore-force`), et Date offre >= `--rescore-from-date` si fourni
-- Ignore les offres **plus en ligne** : page publique LinkedIn (`check_linkedin_status()` dans `job_api.py`, gratuite, 0 crédit) — 404 = supprimée, classe `closed-job` = fermée. Statut inconnu (LinkedIn ne répond pas) → offre conservée. Une offre fermée est marquée dans les colonnes AS-AU (hors `--dry-run`) et n'est plus revérifiée ni rescorée ensuite. `--no-online-check` pour sauter la vérification
-- Affiche un décompte (offres en cache = 0 crédit, offres à enrichir = 1 crédit chacune, coût Claude estimé) ; `--dry-run` s'arrête là
+- Ignore les offres **plus en ligne** : page publique LinkedIn (`check_linkedin_status()` dans `job_api.py`, gratuite, 0 crédit) — 404 = supprimée, classe `closed-job` = fermée. Statut inconnu (LinkedIn ne répond pas) → offre conservée. Chaque résultat est écrit dans les colonnes AS-AU (`Ouverte` / `Fermée` / `Supprimée`) : une offre fermée ou supprimée n'est plus revérifiée ni rescorée, une offre vue ouverte depuis moins de `OFFER_RECHECK_HOURS` (24 h) n'est pas revérifiée. `--no-online-check` pour sauter la vérification
+- Affiche un décompte (offres en cache = 0 crédit, offres à enrichir = 1 crédit chacune, coût Claude estimé). `--count-only` s'arrête là sans vérifier LinkedIn ; `--check-offer-open` vérifie et écrit le statut puis s'arrête (`run_rescore_p2(mode="count" | "check" | "run")`)
 - Enrichit via RapidAPI (ou cache), puis lance P2
 - Met à jour : Date P2, Score P2, Reco P2, et toutes les colonnes P2
 - Ne touche pas : colonnes A-G (P1, Go P2? inclus), colonnes manuelles
@@ -204,8 +207,8 @@ URL : https://docs.google.com/spreadsheets/d/1n5dLkWlhrKI23pz9prjERm_R_wsdhEcq6S
 | AP | Answer Questions | Code — commande CLI à copier-coller |
 | AQ | Adapt CV | **Manuel** |
 | AR | Adapted CV | Code — lien vers l'onglet Adapt CV (`--adapt-cv`) |
-| AS | Statut offre | Code — `Fermée` / `Supprimée` sur LinkedIn, constaté par `--rescore-p2` (vide = en ligne ou non vérifiée) |
-| AT | Date statut offre | Code — date de la vérification |
+| AS | Statut offre | Code — `Ouverte` / `Fermée` / `Supprimée` sur LinkedIn, écrit par `--check-offer-open` et `--rescore-p2` (vide = jamais vérifiée) |
+| AT | Date statut offre | Code — date de la dernière vérification |
 | AU | Motif statut offre | Code — motif lisible (ne prend plus de candidatures / page introuvable) |
 
 **Règles importantes :**

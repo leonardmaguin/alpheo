@@ -174,25 +174,36 @@ python main.py --rescore-id 4379033220
 Le rescore P2 écarte, avant toute dépense :
 - les offres **mal notées** : `--rescore-min-score N` (score P1 minimum, 6 par défaut) ;
 - les offres **trop vieilles** : `--rescore-from-date AAAA-MM-JJ` (colonne « Date offre ») ;
-- les offres **plus en ligne** : vérification automatique et gratuite sur la page publique LinkedIn
-  (0 crédit RapidAPI). Une offre fermée aux candidatures ou supprimée est marquée dans le Sheets
-  (colonnes « Statut offre », « Date statut offre », « Motif statut offre ») et ne sera plus
-  ni revérifiée ni rescorée. `--no-online-check` désactive la vérification.
+- les offres **plus en ligne** : vérification gratuite sur la page publique LinkedIn (0 crédit
+  RapidAPI, ~1 s par offre). Le résultat est écrit dans le Sheets (colonnes « Statut offre »,
+  « Date statut offre », « Motif statut offre ») : `Ouverte`, `Fermée` ou `Supprimée`.
+  Une offre fermée ou supprimée n'est plus jamais revérifiée ni rescorée ; une offre vue
+  ouverte il y a moins de 24 h n'est pas revérifiée. `--no-online-check` saute la vérification.
+
+Trois commandes, avec les mêmes filtres :
+
+| Commande | Vérifie sur LinkedIn | Écrit dans le Sheets | Enrichit + score P2 |
+|----------|---------------------|----------------------|---------------------|
+| `--count-only` | non (quelques secondes) | non | non |
+| `--check-offer-open` | oui | Statut offre | non |
+| `--rescore-p2` | oui (sauf vérifiées < 24 h) | Statut offre + colonnes P2 | oui |
 
 ```powershell
 # 1. Crédits RapidAPI restants ce mois-ci (cet appel peut lui-même coûter 1 crédit)
 python main.py --api-quota
 
-# 2. Décompte à blanc : nb d'offres, crédits RapidAPI nécessaires, coût Claude estimé.
-#    Rien n'est appelé ni écrit — ajuster les filtres jusqu'à rentrer dans le quota.
-python main.py --rescore-p2 --rescore-min-score 7 --rescore-from-date 2026-12-01 --dry-run
+# 2. Décompte instantané : nb d'offres, crédits RapidAPI nécessaires, coût Claude estimé.
+#    Rien n'est vérifié ni écrit.
+python main.py --count-only --rescore-min-score 5
 
-# 3. Lancer pour de bon (ajouter --enrich-limit N pour plafonner les crédits RapidAPI)
+# 3. Vérifier sur LinkedIn quelles offres sont encore ouvertes et l'écrire dans le Sheets,
+#    puis afficher le décompte des offres restantes. Rien n'est enrichi ni scoré.
+#    Sans --rescore-from-date : toutes les offres, même les très anciennes.
+python main.py --check-offer-open --rescore-min-score 5
+
+# 4. Ajuster les filtres avec --count-only jusqu'à rentrer dans le quota, puis lancer
+#    (ajouter --enrich-limit N pour plafonner les crédits RapidAPI)
 python main.py --rescore-p2 --rescore-min-score 7 --rescore-from-date 2026-12-01
-
-# Marquer les offres fermées sans rien dépenser : --enrich-limit 0 vérifie et marque,
-# puis ne score que les offres déjà dans le cache API (et s'arrête s'il n'y en a aucune)
-python main.py --rescore-p2 --rescore-min-score 5 --rescore-from-date 2026-11-01 --enrich-limit 0
 ```
 
 La P2 tourne sur Claude Sonnet 5.5 (~0,04 $ par offre) ; la P1 sur Claude Haiku 5.5.

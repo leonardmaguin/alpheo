@@ -67,18 +67,33 @@ COLUMNS = [
     "Answer Questions",     # commande CLI pour déclencher les réponses aux questions
     "Adapt CV",             # date de génération du prompt (rempli par --adapt-cv)
     "Adapted CV",           # lien vers l'onglet Adapt CV (rempli par --adapt-cv)
-    "Statut offre",         # Fermée / Supprimée — vérifié sur LinkedIn par --rescore-p2 (vide = en ligne ou non vérifiée)
-    "Date statut offre",    # date de la vérification qui a constaté la fermeture
-    "Motif statut offre",   # motif lisible de la fermeture
+    "Statut offre",         # Ouverte / Fermée / Supprimée — vérifié sur LinkedIn (vide = jamais vérifiée)
+    "Date statut offre",    # date de la dernière vérification
+    "Motif statut offre",   # motif lisible
 ]
 
 # Colonnes du statut de l'offre sur LinkedIn : écrites uniquement par
 # mark_offer_status(), jamais par la P2 (qui les remettrait à vide).
 OFFER_STATUS_COLUMNS = ("Statut offre", "Date statut offre", "Motif statut offre")
+OFFER_STATUS_OPEN = "Ouverte"
 OFFER_STATUS_LABELS = {
+    "online":  (OFFER_STATUS_OPEN, "Candidatures ouvertes (LinkedIn)"),
     "closed":  ("Fermée", "Ne prend plus de candidatures (LinkedIn)"),
     "removed": ("Supprimée", "Offre retirée de LinkedIn (page introuvable)"),
 }
+# Une offre vue ouverte depuis moins longtemps n'est pas revérifiée par --rescore-p2.
+OFFER_RECHECK_HOURS = 24
+
+
+def offer_check_is_fresh(status_date: str) -> bool:
+    """Vrai si la vérification datée 'YYYY-MM-DD HH:MM' (heure locale) a moins de OFFER_RECHECK_HOURS."""
+    from datetime import timedelta
+    from timeutil import local_now
+    try:
+        checked = datetime.strptime(status_date.strip()[:16], "%Y-%m-%d %H:%M")
+    except ValueError:
+        return False
+    return local_now().replace(tzinfo=None) - checked < timedelta(hours=OFFER_RECHECK_HOURS)
 
 ADAPT_CV_TAB = "Adapt CV"
 ADAPT_CV_COLUMNS = ["ID LinkedIn", "Entreprise — Titre", "Prompt"]
@@ -526,8 +541,8 @@ def sync_header_columns(service, spreadsheet_id: str):
 
 def mark_offer_status(service, spreadsheet_id: str, marks: list[tuple[int, str]]) -> int:
     """
-    Écrit Statut / Date / Motif pour les offres fermées ou supprimées sur LinkedIn.
-    marks : [(numéro de ligne dans Offres, "closed" | "removed")]. Retourne le nombre écrit.
+    Écrit Statut / Date / Motif du résultat de la vérification LinkedIn.
+    marks : [(numéro de ligne dans Offres, "online" | "closed" | "removed")]. Retourne le nombre écrit.
     """
     if not marks:
         return 0
