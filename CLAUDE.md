@@ -103,11 +103,19 @@ python main.py --rescore-p2 --rescore-force --enrich-limit 0
 
 # Rescorer uniquement une offre par son ID LinkedIn (col B du Sheets)
 python main.py --rescore-id 4379033220
+
+# Ignorer les offres plus anciennes qu'une date (col C, Date offre)
+python main.py --rescore-p2 --rescore-from-date 2026-12-01
+
+# Décompte à blanc : nb d'offres, crédits RapidAPI, coût Claude — rien n'est appelé ni écrit
+python main.py --rescore-p2 --rescore-min-score 7 --rescore-from-date 2026-12-01 --dry-run
 ```
 
 **Quand l'utiliser :** après des erreurs 429 Claude en P2, après correction du prompt P2, ou pour scorer des offres ajoutées sans P2.
 
-- Lit les lignes du Sheets avec Score P1 >= min_score **et Date P2 vide** (sauf avec `--rescore-force`)
+- Lit les lignes du Sheets avec Score P1 >= min_score **et Date P2 vide** (sauf avec `--rescore-force`), et Date offre >= `--rescore-from-date` si fourni
+- Ignore les offres **plus en ligne** : page publique LinkedIn (`check_linkedin_status()` dans `job_api.py`, gratuite, 0 crédit) — 404 = supprimée, classe `closed-job` = fermée. Statut inconnu (LinkedIn ne répond pas) → offre conservée. `--no-online-check` pour sauter la vérification
+- Affiche un décompte (offres en cache = 0 crédit, offres à enrichir = 1 crédit chacune, coût Claude estimé) ; `--dry-run` s'arrête là
 - Enrichit via RapidAPI (ou cache), puis lance P2
 - Met à jour : Date P2, Score P2, Reco P2, et toutes les colonnes P2
 - Ne touche pas : colonnes A-G (P1, Go P2? inclus), colonnes manuelles
@@ -266,7 +274,7 @@ Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variati
 
 ### Scoring — deux passes
 
-**Modèle (depuis 2026-12-22)** : `claude-haiku-5-5` pour les deux passes (`MODEL_P1` / `MODEL_P2` en tête de `scorer.py`), effort `low` en P1 et `high` en P2. Réponses en **sorties structurées** (`output_config.format`, schémas `P1_SCHEMA` / `P2_SCHEMA`) : JSON toujours valide. `_call_json()` signale clairement une réponse tronquée (`max_tokens`), refusée ou vide. Si la P2 manque de finesse, passer `MODEL_P2` à `claude-sonnet-5-5`.
+**Modèles (depuis 2026-12-22)** : P1 = `claude-haiku-5-5` effort `low` ; P2 = `claude-sonnet-5-5` effort `high` (~0,04 $/offre, le coût n'est pas une contrainte pour l'utilisateur) — constantes `MODEL_P1` / `MODEL_P2` en tête de `scorer.py`. La P2 passe par `client.beta.messages` avec `fallbacks="default"` : si Sonnet refuse une requête, l'API la rejoue sur un autre modèle. Réponses en **sorties structurées** (`output_config.format`, schémas `P1_SCHEMA` / `P2_SCHEMA`) : JSON toujours valide. `_call_json()` signale clairement une réponse tronquée (`max_tokens`), refusée ou vide.
 
 **Passe 1 (batch)**
 - 1 seul appel Claude pour toutes les offres (batches de 50, `time.sleep(3)` entre batches)

@@ -233,10 +233,14 @@ def run_rescore_p1():
         print(f"[Rescore P1] {failed} offre(s) non scorées (erreur Claude) — relancer --rescore-p1 pour les retenter.")
 
 
-def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False, only_id: str = ""):
+def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False, only_id: str = "",
+                   from_date: str = "", check_online: bool = True, dry_run: bool = False):
     """
     Récupère depuis le Sheets les lignes éligibles, les enrichit et les rescore en P2.
-    only_id : si fourni, cible uniquement la ligne avec cet ID LinkedIn (implique force=True).
+    only_id      : si fourni, cible uniquement la ligne avec cet ID LinkedIn (implique force=True).
+    from_date    : AAAA-MM-JJ — ignore les offres dont la Date offre est antérieure.
+    check_online : ignore les offres fermées ou supprimées sur LinkedIn (vérification gratuite).
+    dry_run      : affiche le décompte (crédits RapidAPI, coût Claude) sans rien appeler ni écrire.
     """
     service = get_sheets_service()
     sid = get_or_create_spreadsheet(service, SPREADSHEET_ID)
@@ -288,6 +292,10 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
                 continue
             if score_p1 < min_score:
                 continue
+            # Date offre au format AAAA-MM-JJ : la comparaison de chaînes suffit.
+            # Sans date, on ne peut pas garantir que l'offre est récente → ignorée.
+            if from_date and get_email_date(row)[:10] < from_date:
+                continue
         try:
             score_p1 = int(score_p1_raw) if score_p1_raw else 0
         except ValueError:
@@ -307,13 +315,53 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
             "collected_at": "",
         })
 
+    if from_date and not only_id:
+        print(f"[Rescore P2] Filtre : Date offre >= {from_date}")
     if not to_rescore:
         print("[Rescore P2] Aucune offre à rescorer.")
         return
 
-    print(f"[Rescore P2] {len(to_rescore)} offre(s) à traiter :")
+    # Offres fermées ou supprimées sur LinkedIn : inutile de payer un crédit RapidAPI
+    # et un appel Claude pour une offre à laquelle on ne peut plus postuler.
+    if check_online and not only_id:
+        from job_api import check_linkedin_statuses
+        print(f"\n[Rescore P2] Vérification en ligne sur LinkedIn ({len(to_rescore)} offres, gratuit)...")
+        statuses = check_linkedin_statuses(to_rescore)
+        gone = [j for j in to_rescore if statuses.get(j["url"]) in ("closed", "removed")]
+        unknown = sum(1 for j in to_rescore if statuses.get(j["url"]) == "unknown")
+        if gone:
+            print(f"[Rescore P2] {len(gone)} offre(s) plus en ligne, ignorées :")
+            for j in gone:
+                label = "fermée" if statuses[j["url"]] == "closed" else "supprimée"
+                print(f"  {label:9} | ligne {j['sheet_row']} | {j['title']} @ {j['company']}")
+        if unknown:
+            print(f"[Rescore P2] {unknown} offre(s) au statut inconnu (LinkedIn n'a pas répondu) — conservées")
+        to_rescore = [j for j in to_rescore if j not in gone]
+        if not to_rescore:
+            print("[Rescore P2] Aucune offre encore en ligne.")
+            return
+
+    print(f"\n[Rescore P2] {len(to_rescore)} offre(s) à traiter :")
     for j in to_rescore:
-        print(f"  ligne {j['sheet_row']} | {j['score_p1']}/10 | {j['title']} @ {j['company']}")
+        print(f"  ligne {j['sheet_row']} | P1 {j['score_p1']}/10 | {j.get('email_date','')[:10]} | {j['title']} @ {j['company']}")
+
+    # Décompte : seules les offres absentes du cache consomment un crédit RapidAPI
+    from job_api import get_api_cache
+    from scorer import MODEL_P2
+    cache = get_api_cache(service, sid)
+    cached = sum(1 for j in to_rescore if j["url"] in cache)
+    need_credit = len(to_rescore) - cached
+    credits_used = need_credit if enrich_limit is None else min(need_credit, enrich_limit)
+    print(f"\n[Rescore P2] Décompte :")
+    print(f"  {len(to_rescore)} offre(s) à scorer en P2 ({MODEL_P2})")
+    print(f"  {cached} déjà dans le cache API (0 crédit)")
+    print(f"  {need_credit} à enrichir via RapidAPI → {credits_used} crédit(s) utilisé(s)"
+          + (f" (plafonné par --enrich-limit {enrich_limit})" if enrich_limit is not None and need_credit > enrich_limit else ""))
+    print(f"  Coût Claude estimé : ~{0.04 * (cached + credits_used):.2f} $ (~0,04 $ par offre)")
+    print(f"  Crédits restants ce mois-ci : python main.py --api-quota")
+    if dry_run:
+        print("\n[Rescore P2] --dry-run : rien n'a été appelé ni écrit.")
+        return
 
     # Enrichissement
     print(f"\n[Rescore P2] Enrichissement ({len(to_rescore)} offres)...")
@@ -649,6 +697,12 @@ def main():
                         help="Rescore même les lignes qui ont déjà une P2")
     parser.add_argument("--rescore-id", type=str, default="", metavar="LINKEDIN_ID",
                         help="Rescore uniquement l'offre avec cet ID LinkedIn (implique --rescore-force)")
+    parser.add_argument("--rescore-from-date", type=str, default="", metavar="AAAA-MM-JJ",
+                        help="--rescore-p2 : ignore les offres dont la Date offre est antérieure")
+    parser.add_argument("--no-online-check", action="store_true",
+                        help="--rescore-p2 : ne vérifie pas sur LinkedIn si l'offre est encore en ligne")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="--rescore-p2 : affiche le nombre d'offres et de crédits sans rien appeler ni écrire")
     parser.add_argument("--rescore-p1", action="store_true",
                         help="Score en P1 toutes les lignes du Sheets dont Date P1 est vide (sans collecter les emails)")
     parser.add_argument("--p1-only", action="store_true",
@@ -702,11 +756,20 @@ def main():
         return
 
     if args.rescore_p2 or args.rescore_id:
+        if args.rescore_from_date:
+            try:
+                datetime.strptime(args.rescore_from_date, "%Y-%m-%d")
+            except ValueError:
+                print(f"\n--rescore-from-date attend une date AAAA-MM-JJ (reçu : {args.rescore_from_date})")
+                return
         run_rescore_p2(
             min_score=args.rescore_min_score,
             enrich_limit=args.enrich_limit,
             force=args.rescore_force or bool(args.rescore_id),
             only_id=args.rescore_id,
+            from_date=args.rescore_from_date,
+            check_online=not args.no_online_check,
+            dry_run=args.dry_run,
         )
         return
 

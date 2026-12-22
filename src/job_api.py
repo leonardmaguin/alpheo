@@ -198,6 +198,58 @@ def fetch_job_details(linkedin_url: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Offre encore en ligne ? — page publique LinkedIn, gratuite (0 crédit RapidAPI)
+# ---------------------------------------------------------------------------
+
+LINKEDIN_GUEST_URL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{id}"
+
+
+def check_linkedin_status(linkedin_url: str) -> str:
+    """
+    Interroge la page publique (sans connexion) de l'offre :
+      "online"  : en ligne, candidatures ouvertes
+      "closed"  : en ligne mais « No longer accepting applications » (classe closed-job)
+      "removed" : 404, offre supprimée
+      "unknown" : pas de réponse exploitable (429, réseau…) — dans le doute, on garde l'offre
+    """
+    match = re.search(r"/jobs/view/(\d+)", linkedin_url)
+    if not match:
+        return "unknown"
+    for attempt in range(2):
+        try:
+            r = requests.get(
+                LINKEDIN_GUEST_URL.format(id=match.group(1)),
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=15,
+            )
+        except requests.RequestException:
+            return "unknown"
+        if r.status_code == 404:
+            return "removed"
+        if r.status_code == 200:
+            return "closed" if "closed-job" in r.text else "online"
+        if r.status_code == 429 and attempt == 0:
+            time.sleep(10)  # LinkedIn limite les requêtes anonymes : une pause puis un essai
+            continue
+        return "unknown"
+    return "unknown"
+
+
+def check_linkedin_statuses(jobs: list[dict], workers: int = 3) -> dict[str, str]:
+    """Vérifie plusieurs offres en parallèle (avec modération). Retourne {url: statut}."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _one(url):
+        status = check_linkedin_status(url)
+        time.sleep(0.5)
+        return url, status
+
+    urls = [j["url"] for j in jobs if j.get("url")]
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        return dict(ex.map(_one, urls))
+
+
+# ---------------------------------------------------------------------------
 # Fonction publique principale
 # ---------------------------------------------------------------------------
 

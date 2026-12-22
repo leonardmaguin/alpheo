@@ -91,13 +91,15 @@ def load_profile() -> dict:
         return yaml.safe_load(f)
 
 
-# Haiku 5.5 : 10x moins cher que Haiku 4.5 et meilleur en suivi de consignes.
-# Il réfléchit avant de répondre (thinking adaptatif, toujours actif) ; l'effort
-# règle combien. P1 = tri sur le titre, volume élevé → low. P2 = jugement fin
-# sur la description complète → high. Si la P2 manque de finesse, passer
-# MODEL_P2 à "claude-sonnet-5-5" (~20x le prix de Haiku 5.5, quelques $/mois ici).
+# Les modèles réfléchissent avant de répondre (thinking adaptatif) ; l'effort règle combien.
+# P1 = tri sur le titre, volume élevé → Haiku 5.5, effort low.
+# P2 = jugement fin de la description face au profil → Sonnet 5.5, effort high
+# (~0,04 $ par offre). Si Sonnet refuse une requête (classifieurs de sécurité),
+# l'API la rejoue sur un autre modèle (fallbacks "default", Sonnet uniquement :
+# Haiku 5.5 n'a pas de repli côté serveur).
 MODEL_P1, EFFORT_P1 = "claude-haiku-5-5", "low"
-MODEL_P2, EFFORT_P2 = "claude-haiku-5-5", "high"
+MODEL_P2, EFFORT_P2 = "claude-sonnet-5-5", "high"
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
 def _call_json(client: anthropic.Anthropic, *, model: str, effort: str, schema: dict,
@@ -110,14 +112,21 @@ def _call_json(client: anthropic.Anthropic, *, model: str, effort: str, schema: 
     max_tokens inclut la réflexion du modèle : prévoir large (seul l'usage réel est facturé).
     """
     kwargs = {"system": system} if system else {}
-    message = client.messages.create(
-        model=model,
-        max_tokens=max_tokens,
-        messages=messages,
-        output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
-        **kwargs,
-    )
-    raw = next((b.text for b in message.content if b.type == "text"), "").strip()
+    output_config = {"effort": effort, "format": {"type": "json_schema", "schema": schema}}
+    if model.startswith("claude-sonnet-5-5"):
+        message = client.beta.messages.create(
+            model=model, max_tokens=max_tokens, messages=messages, output_config=output_config,
+            betas=[FALLBACK_BETA], fallbacks="default", **kwargs,
+        )
+    else:
+        message = client.messages.create(
+            model=model, max_tokens=max_tokens, messages=messages, output_config=output_config,
+            **kwargs,
+        )
+    # Après un repli, seul le texte qui suit le dernier bloc "fallback" est la réponse finale.
+    blocks = list(message.content)
+    last_fb = max((i for i, b in enumerate(blocks) if b.type == "fallback"), default=-1)
+    raw = "".join(b.text for b in blocks[last_fb + 1:] if b.type == "text").strip()
     if message.stop_reason == "max_tokens":
         raise ValueError(f"réponse tronquée (max_tokens={max_tokens} atteint, {len(raw)} car. reçus)")
     if message.stop_reason == "refusal":
