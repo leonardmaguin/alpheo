@@ -742,8 +742,8 @@ def main():
     parser.add_argument("--output-json", type=str, help="Sauvegarde les résultats en JSON")
     parser.add_argument("--rescore-p2", action="store_true",
                         help="Enrichit et rescore en P2 toutes les lignes Sheets sans Date scoring P2")
-    parser.add_argument("--rescore-min-score", type=int, default=6, metavar="N",
-                        help="Score P1 minimum pour --rescore-p2 (défaut: 6)")
+    parser.add_argument("--rescore-min-score", type=int, default=5, metavar="N",
+                        help="Score P1 minimum pour --rescore-p2 (défaut: 5, même seuil que le scan)")
     parser.add_argument("--rescore-force", action="store_true",
                         help="Rescore même les lignes qui ont déjà une P2")
     parser.add_argument("--rescore-id", type=str, default="", metavar="LINKEDIN_ID",
@@ -1073,7 +1073,7 @@ def _print_run_summary(jobs: list[dict]) -> None:
             note = "  [P2 en erreur]" if j.get("p2_failed") else ""
             print(f"  P1 {score}/10 — {j.get('title')} @ {j.get('company')}{note}")
             print(f"           {j.get('url', '')}")
-        print("\n  → python main.py --rescore-p2 --rescore-min-score 5")
+        print("\n  → python main.py --rescore-p2")
     else:
         print("  Aucune.")
     print("=" * 60)

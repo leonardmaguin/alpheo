@@ -94,11 +94,11 @@ python main.py --rescore-p1
 ### Scorer en P2 les lignes sans Date P2 (depuis le Sheets, sans Gmail)
 
 ```powershell
-# Toutes les lignes GO sans P2 (score P1 >= 6 par défaut)
+# Toutes les lignes GO sans P2 (score P1 >= 5 par défaut, même seuil que le scan)
 python main.py --rescore-p2
 
 # Avec score P1 minimum personnalisé
-python main.py --rescore-p2 --rescore-min-score 5
+python main.py --rescore-p2 --rescore-min-score 7
 
 # Rescorer même les lignes qui ont déjà une P2 (après correction du prompt)
 python main.py --rescore-p2 --rescore-force --enrich-limit 0

@@ -152,7 +152,7 @@ Ranger le CV adapté dans `cv/generated/AAAA-MM-JJ Entreprise/CV - Leonard Magui
 # Rescorer toutes les lignes dont Date P1 est vide
 python main.py --rescore-p1
 
-# Rescorer toutes les lignes Go P2? = GO dont Date P2 est vide (score P1 >= 6 par défaut)
+# Rescorer toutes les lignes Go P2? = GO dont Date P2 est vide (score P1 >= 5 par défaut, même seuil que le scan)
 # Enrichissement RapidAPI inclus (utilise le cache si déjà enrichi, sinon appel API)
 python main.py --rescore-p2
 
@@ -160,7 +160,7 @@ python main.py --rescore-p2
 python main.py --rescore-p2 --enrich-limit 0
 
 # Rescorer P2 avec un seuil P1 minimum personnalisé
-python main.py --rescore-p2 --rescore-min-score 5
+python main.py --rescore-p2 --rescore-min-score 7
 
 # Rescorer P2 même les lignes qui ont déjà une Date P2 (après correction du prompt)
 python main.py --rescore-p2 --rescore-force --enrich-limit 0
@@ -172,7 +172,7 @@ python main.py --rescore-id 4379033220
 #### Rescorer la P2 sans gaspiller de crédits
 
 Le rescore P2 écarte, avant toute dépense :
-- les offres **mal notées** : `--rescore-min-score N` (score P1 minimum, 6 par défaut) ;
+- les offres **mal notées** : `--rescore-min-score N` (score P1 minimum, 5 par défaut) ;
 - les offres **trop vieilles** : `--rescore-from-date AAAA-MM-JJ` (colonne « Date offre ») ;
 - les offres **plus en ligne** : vérification gratuite sur la page publique LinkedIn (0 crédit
   RapidAPI, ~1 s par offre). Le résultat est écrit dans le Sheets (colonnes « Statut offre »,
