@@ -380,6 +380,11 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
             print("[Rescore P2] Aucune offre encore en ligne.")
             return
 
+    # L'enrichissement consomme la liste dans l'ordre : avec --enrich-limit, les crédits
+    # vont aux premières offres. On met donc en tête les meilleurs scores P1, puis les
+    # plus récentes (plus de chances d'être encore ouvertes à la candidature).
+    to_rescore.sort(key=lambda j: (j["score_p1"], j.get("email_date", "")), reverse=True)
+
     if mode != "run" or len(to_rescore) <= 60:
         what = "à traiter" if mode == "run" else "restantes, à scorer en P2 (ouvertes ou non vérifiées)"
         print(f"\n[Rescore P2] {len(to_rescore)} offre(s) {what} :")
