@@ -206,7 +206,34 @@ python main.py --check-offer-open --rescore-min-score 5
 python main.py --rescore-p2 --rescore-min-score 7 --rescore-from-date 2026-12-01
 ```
 
-La P2 tourne sur Claude Sonnet 5.5 (~0,04 $ par offre) ; la P1 sur Claude Haiku 5.5.
+La P2 tourne sur Claude Sonnet 5.6 (~0,04 $ par offre) ; la P1 sur Claude Haiku 5.5.
+
+### Suivre la dépense Claude
+
+L'API Anthropic ne donne pas le solde de crédit restant (il est visible dans la Console :
+https://platform.claude.com/settings/billing). `--claude-usage` affiche ce qui a été **dépensé**,
+par modèle, et peut estimer le solde à partir du montant rechargé.
+
+Une fois : créer une clé Admin API (rôle admin de l'organisation requis ; un compte Console
+individuel doit d'abord créer une organisation sur https://platform.claude.com/settings/organization) :
+1. Ouvrir https://platform.claude.com/keys/admin-keys
+2. **Create admin key** → nom (ex. `alpheo-usage`), expiration → **Add**
+3. Copier le secret (`sk-ant-admin01-…`, affiché une seule fois) dans `.env` :
+   `ANTHROPIC_ADMIN_KEY=sk-ant-admin01-…`
+
+Cette clé ne peut pas appeler Claude, mais elle donne accès à l'administration de l'organisation :
+à garder uniquement dans `.env` (jamais commitée).
+
+```powershell
+# Dépense du mois en cours, par modèle
+python main.py --claude-usage
+
+# Solde estimé : 20 $ rechargés le 1er décembre, moins la dépense depuis
+python main.py --claude-usage --usage-since 2026-12-01 --credit 20
+```
+
+Limites : montants avant déduction des crédits, données en retard de 4 h (jusqu'à 24 h),
+et toute l'organisation est comptée (pas seulement Alpheo).
 
 ### Enrichissement RapidAPI
 

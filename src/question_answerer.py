@@ -131,17 +131,24 @@ def answer_questions_for_job(job: dict, questions: list[str]) -> dict[str, str]:
     client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
     prompt = build_answer_prompt(job, active_questions, profile, memo)
 
-    print(f"[Questions] Appel Claude Sonnet pour {len(active_questions)} question(s) — {job.get('title')} @ {job.get('company')}")
-    message = client.messages.create(
-        model="claude-sonnet-4-6",
-        max_tokens=2000,
+    from scorer import _call_json, MODEL_P2
+    keys = [f"response_{i + 1}" for i in range(len(active_questions))]
+    schema = {
+        "type": "object",
+        "properties": {k: {"type": "string"} for k in keys},
+        "required": keys,
+        "additionalProperties": False,
+    }
+    print(f"[Questions] Appel {MODEL_P2} pour {len(active_questions)} question(s) — {job.get('title')} @ {job.get('company')}")
+    # Même modèle que la P2 ; sorties structurées → JSON toujours valide, réflexion incluse dans max_tokens
+    result = _call_json(
+        client,
+        model=MODEL_P2,
+        effort="high",
+        schema=schema,
+        max_tokens=16000,
         messages=[{"role": "user", "content": prompt}],
     )
-    raw = message.content[0].text.strip()
-
-    start = raw.find("{")
-    end = raw.rfind("}") + 1
-    result = json.loads(raw[start:end])
 
     responses = {"response_1": "", "response_2": "", "response_3": ""}
     for rank, (orig_idx, _) in enumerate(active_questions):

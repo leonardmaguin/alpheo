@@ -25,6 +25,8 @@ Alpheo/
     ├── scorer.py              # Scoring deux passes via Claude API (Haiku)
     ├── job_api.py             # Enrichissement RapidAPI (Jobs API by Patrick) + cache Sheets
     ├── sheets_output.py       # Export Google Sheets
+    ├── question_answerer.py   # Réponses aux questions Q1/Q2/Q3 (--answer-questions), même modèle que la P2
+    ├── claude_usage.py        # Dépense API Claude par modèle (--claude-usage), Admin API en HTTP direct
     └── _fantastic_jobs_api.py # Archive Fantastic.Jobs (quota épuisé, gardé pour référence)
 ```
 
@@ -134,6 +136,11 @@ python main.py --test --no-sheets
 # Test pipeline complet sur une seule URL LinkedIn
 python main.py --test-one https://www.linkedin.com/jobs/view/4379033220/
 
+# Dépense API Claude par modèle (mois en cours) — nécessite ANTHROPIC_ADMIN_KEY
+python main.py --claude-usage
+# Solde estimé : montant rechargé moins la dépense depuis la recharge (pas d'API de solde)
+python main.py --claude-usage --usage-since 2026-12-01 --credit 20
+
 # Générer les réponses aux questions Q1/Q2/Q3 d'une offre
 python main.py --answer-questions 4379033220
 
@@ -153,6 +160,7 @@ python tools/transcribe.py calls/appel.m4a --language en
 |----------|-------------|
 | `ANTHROPIC_API_KEY` | Clé API Claude (console.anthropic.com) |
 | `RAPIDAPI_KEY` | Clé Jobs API by Patrick (rapidapi.com) — 50 crédits/mois |
+| `ANTHROPIC_ADMIN_KEY` | Optionnelle — clé Admin API (`sk-ant-admin01-…`, https://platform.claude.com/keys/admin-keys, rôle admin requis) pour `--claude-usage`. Ne peut pas appeler Claude |
 | `GOOGLE_SPREADSHEET_ID` | ID du Sheets → `1n5dLkWlhrKI23pz9prjERm_R_wsdhEcq6SJcisSVHjk` |
 
 ## Google Sheets
@@ -282,7 +290,7 @@ Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variati
 
 ### Scoring — deux passes
 
-**Modèles (depuis 2026-12-22)** : P1 = `claude-haiku-5-5` effort `low` ; P2 = `claude-sonnet-5-5` effort `high` (~0,04 $/offre, le coût n'est pas une contrainte pour l'utilisateur) — constantes `MODEL_P1` / `MODEL_P2` en tête de `scorer.py`. La P2 passe par `client.beta.messages` avec `fallbacks="default"` : si Sonnet refuse une requête, l'API la rejoue sur un autre modèle. Réponses en **sorties structurées** (`output_config.format`, schémas `P1_SCHEMA` / `P2_SCHEMA`) : JSON toujours valide. `_call_json()` signale clairement une réponse tronquée (`max_tokens`), refusée ou vide.
+**Modèles (depuis 2026-12-22)** : P1 = `claude-haiku-5-5` effort `low` ; P2 et `--answer-questions` = `claude-sonnet-5-6` effort `high`, explicite car le défaut de Sonnet 5.6 est `medium` (~0,04 $/offre, le coût n'est pas une contrainte pour l'utilisateur ; pas de Haiku 5.6 au 2026-12-22) — constantes `MODEL_P1` / `MODEL_P2` en tête de `scorer.py`. La P2 passe par `client.beta.messages` avec `fallbacks="default"` : si Sonnet refuse une requête, l'API la rejoue sur un autre modèle. Réponses en **sorties structurées** (`output_config.format`, schémas `P1_SCHEMA` / `P2_SCHEMA`) : JSON toujours valide. `_call_json()` signale clairement une réponse tronquée (`max_tokens`), non conforme au schéma (`schema_enforcement_failed`, Sonnet 5.6), refusée ou vide.
 
 **Passe 1 (batch)**
 - 1 seul appel Claude pour toutes les offres (batches de 50, `time.sleep(3)` entre batches)

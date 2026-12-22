@@ -754,6 +754,12 @@ def main():
                         help="Collecte + P1 + écriture Sheets, sans enrichissement RapidAPI ni P2")
     parser.add_argument("--api-quota", action="store_true",
                         help="Affiche le quota RapidAPI restant (crédits du mois) et quitte")
+    parser.add_argument("--claude-usage", action="store_true",
+                        help="Affiche la dépense API Claude par modèle (mois en cours). Nécessite ANTHROPIC_ADMIN_KEY dans .env")
+    parser.add_argument("--usage-since", type=str, default="", metavar="AAAA-MM-JJ",
+                        help="--claude-usage : date de début (ex : date de la dernière recharge)")
+    parser.add_argument("--credit", type=float, default=None, metavar="DOLLARS",
+                        help="--claude-usage : montant rechargé, pour estimer le solde restant")
     parser.add_argument("--answer-questions", type=str, default="", metavar="LINKEDIN_ID",
                         help="Lit les questions Q1/Q2/Q3 du Sheets et génère les réponses avec Claude Sonnet")
     parser.add_argument("--adapt-cv", type=str, default="", metavar="LINKEDIN_ID",
@@ -761,7 +767,7 @@ def main():
     args = parser.parse_args()
 
     mode = next(
-        (name for name in ("answer_questions", "adapt_cv", "api_quota", "rescore_p1",
+        (name for name in ("answer_questions", "adapt_cv", "api_quota", "claude_usage", "rescore_p1",
                            "count_only", "check_offer_open", "rescore_p2", "rescore_id", "test_one", "test")
          if getattr(args, name, None)),
         "scan",
@@ -794,6 +800,17 @@ def main():
                 print("[Quota] Le quota se renouvelle mensuellement (date d'abonnement RapidAPI).")
             elif rem < 10:
                 print("[Quota] Bientôt épuisé — pense à --enrich-limit pour cibler les meilleures offres.")
+        return
+
+    if args.claude_usage:
+        if args.usage_since:
+            try:
+                datetime.strptime(args.usage_since, "%Y-%m-%d")
+            except ValueError:
+                print(f"\n--usage-since attend une date AAAA-MM-JJ (reçu : {args.usage_since})")
+                return
+        from claude_usage import run_claude_usage
+        run_claude_usage(since=args.usage_since, credit=args.credit)
         return
 
     if args.rescore_p1:
