@@ -343,17 +343,17 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
     # vue ouverte il y a moins de 24 h n'est pas revérifiée par le run qui suit.
     if mode != "count" and check_online and not only_id:
         from job_api import check_linkedin_statuses
-        if mode == "check":
-            to_check = to_rescore
-        else:
-            to_check = [j for j in to_rescore
-                        if not (j["offer_status"] == OFFER_STATUS_OPEN and offer_check_is_fresh(j["offer_status_date"]))]
-            if len(to_check) < len(to_rescore):
-                print(f"[Rescore P2] {len(to_rescore) - len(to_check)} offre(s) vérifiée(s) ouverte(s) il y a moins de 24 h — pas revérifiée(s)")
-        statuses = {}
+        # Une offre vue ouverte il y a moins de 24 h n'est pas revérifiée (ni en
+        # --check-offer-open ni en --rescore-p2) : seules les offres jamais vérifiées,
+        # restées inconnues ou vérifiées il y a plus de 24 h repassent par LinkedIn.
+        to_check = [j for j in to_rescore
+                    if not (j["offer_status"] == OFFER_STATUS_OPEN and offer_check_is_fresh(j["offer_status_date"]))]
+        if len(to_check) < len(to_rescore):
+            print(f"[Rescore P2] {len(to_rescore) - len(to_check)} offre(s) vérifiée(s) ouverte(s) il y a moins de 24 h — pas revérifiée(s)")
+        statuses, reasons = {}, {}
         if to_check:
             print(f"\n[Rescore P2] Vérification sur LinkedIn ({len(to_check)} offres, gratuit, ~1 s/offre)...")
-            statuses = check_linkedin_statuses(to_check)
+            statuses, reasons = check_linkedin_statuses(to_check)
         gone = [j for j in to_check if statuses.get(j["url"]) in ("closed", "removed")]
         unknown = sum(1 for j in to_check if statuses.get(j["url"]) == "unknown")
         opened = sum(1 for j in to_check if statuses.get(j["url"]) == "online")
@@ -365,7 +365,11 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
                 label = "fermée" if statuses[j["url"]] == "closed" else "supprimée"
                 print(f"  {label:9} | ligne {j['sheet_row']} | {j.get('email_date','')[:10]} | {j['title']} @ {j['company']}")
         if unknown:
-            print(f"[Rescore P2] {unknown} offre(s) au statut inconnu (LinkedIn n'a pas répondu) — conservées, non marquées")
+            print(f"[Rescore P2] {unknown} offre(s) au statut inconnu (LinkedIn n'a pas donné de réponse exploitable, "
+                  f"même au 2e essai) — conservées, non marquées, revérifiées au prochain passage :")
+            for j in to_check:
+                if statuses.get(j["url"]) == "unknown":
+                    print(f"  {reasons.get(j['url'], '?'):22} | ligne {j['sheet_row']} | {j['title']} @ {j['company']}")
         marks = [(j["sheet_row"], statuses[j["url"]]) for j in to_check
                  if statuses.get(j["url"]) in ("online", "closed", "removed")]
         if marks:
@@ -377,7 +381,8 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
             return
 
     if mode != "run" or len(to_rescore) <= 60:
-        print(f"\n[Rescore P2] {len(to_rescore)} offre(s) à traiter :")
+        what = "à traiter" if mode == "run" else "restantes, à scorer en P2 (ouvertes ou non vérifiées)"
+        print(f"\n[Rescore P2] {len(to_rescore)} offre(s) {what} :")
         for j in to_rescore:
             st = f" | {j['offer_status'] or 'non vérifiée'}" if mode == "count" else ""
             print(f"  ligne {j['sheet_row']} | P1 {j['score_p1']}/10 | {j.get('email_date','')[:10]}{st} | {j['title']} @ {j['company']}")

@@ -179,13 +179,17 @@ Le rescore P2 écarte, avant toute dépense :
   « Date statut offre », « Motif statut offre ») : `Ouverte`, `Fermée` ou `Supprimée`.
   Une offre fermée ou supprimée n'est plus jamais revérifiée ni rescorée ; une offre vue
   ouverte il y a moins de 24 h n'est pas revérifiée. `--no-online-check` saute la vérification.
+  Statut **inconnu** : LinkedIn n'a pas donné de réponse exploitable (le plus souvent HTTP 429/999,
+  limitation des requêtes anonymes après quelques centaines d'appels, ou délai dépassé), même
+  après un 2e essai. L'offre est conservée, non marquée, et revérifiée au prochain passage —
+  la raison est affichée pour chacune.
 
 Trois commandes, avec les mêmes filtres :
 
 | Commande | Vérifie sur LinkedIn | Écrit dans le Sheets | Enrichit + score P2 |
 |----------|---------------------|----------------------|---------------------|
 | `--count-only` | non (quelques secondes) | non | non |
-| `--check-offer-open` | oui | Statut offre | non |
+| `--check-offer-open` | oui (sauf vérifiées ouvertes < 24 h) | Statut offre | non |
 | `--rescore-p2` | oui (sauf vérifiées < 24 h) | Statut offre + colonnes P2 | oui |
 
 ```powershell

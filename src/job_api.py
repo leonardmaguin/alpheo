@@ -204,17 +204,20 @@ def fetch_job_details(linkedin_url: str) -> dict:
 LINKEDIN_GUEST_URL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{id}"
 
 
-def check_linkedin_status(linkedin_url: str) -> str:
+def check_linkedin_status(linkedin_url: str) -> tuple[str, str]:
     """
-    Interroge la page publique (sans connexion) de l'offre :
+    Interroge la page publique (sans connexion) de l'offre. Retourne (statut, raison) :
       "online"  : en ligne, candidatures ouvertes
       "closed"  : en ligne mais « No longer accepting applications » (classe closed-job)
       "removed" : 404, offre supprimée
-      "unknown" : pas de réponse exploitable (429, réseau…) — dans le doute, on garde l'offre
+      "unknown" : pas de réponse exploitable — dans le doute, on garde l'offre.
+                  raison = code HTTP (429 = LinkedIn limite les requêtes anonymes,
+                  999 = LinkedIn bloque temporairement l'accès automatisé) ou erreur réseau.
     """
     match = re.search(r"/jobs/view/(\d+)", linkedin_url)
     if not match:
-        return "unknown"
+        return "unknown", "URL sans ID LinkedIn"
+    reason = ""
     for attempt in range(2):
         try:
             r = requests.get(
@@ -222,31 +225,51 @@ def check_linkedin_status(linkedin_url: str) -> str:
                 headers={"User-Agent": "Mozilla/5.0"},
                 timeout=15,
             )
-        except requests.RequestException:
-            return "unknown"
-        if r.status_code == 404:
-            return "removed"
-        if r.status_code == 200:
-            return "closed" if "closed-job" in r.text else "online"
-        if r.status_code == 429 and attempt == 0:
-            time.sleep(10)  # LinkedIn limite les requêtes anonymes : une pause puis un essai
+        except requests.Timeout:
+            reason = "délai dépassé (15 s)"
             continue
-        return "unknown"
-    return "unknown"
+        except requests.RequestException as e:
+            reason = f"erreur réseau ({type(e).__name__})"
+            continue
+        if r.status_code == 404:
+            return "removed", ""
+        if r.status_code == 200:
+            return ("closed" if "closed-job" in r.text else "online"), ""
+        reason = f"HTTP {r.status_code}"
+        if attempt == 0:
+            time.sleep(10)  # 429/999 : LinkedIn limite les requêtes anonymes — pause puis nouvel essai
+    return "unknown", reason
 
 
-def check_linkedin_statuses(jobs: list[dict], workers: int = 3) -> dict[str, str]:
-    """Vérifie plusieurs offres en parallèle (avec modération). Retourne {url: statut}."""
+def check_linkedin_statuses(jobs: list[dict], workers: int = 3) -> tuple[dict[str, str], dict[str, str]]:
+    """
+    Vérifie plusieurs offres en parallèle (avec modération), puis reprend une à une,
+    plus lentement, celles restées inconnues (le plus souvent un blocage temporaire
+    de LinkedIn après des centaines de requêtes).
+    Retourne ({url: statut}, {url: raison} pour les inconnues).
+    """
     from concurrent.futures import ThreadPoolExecutor
 
     def _one(url):
-        status = check_linkedin_status(url)
+        result = check_linkedin_status(url)
         time.sleep(0.5)
-        return url, status
+        return url, result
 
     urls = [j["url"] for j in jobs if j.get("url")]
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        return dict(ex.map(_one, urls))
+        results = dict(ex.map(_one, urls))
+
+    retry = [u for u, (st, _) in results.items() if st == "unknown"]
+    if retry:
+        print(f"[LinkedIn] {len(retry)} offre(s) sans réponse — nouvel essai une à une dans 30 s...")
+        time.sleep(30)
+        for u in retry:
+            results[u] = check_linkedin_status(u)
+            time.sleep(2)
+
+    statuses = {u: st for u, (st, _) in results.items()}
+    reasons = {u: why for u, (st, why) in results.items() if st == "unknown"}
+    return statuses, reasons
 
 
 # ---------------------------------------------------------------------------
