@@ -169,6 +169,34 @@ python main.py --rescore-p2 --rescore-force --enrich-limit 0
 python main.py --rescore-id 4379033220
 ```
 
+#### Rescorer la P2 sans gaspiller de crédits
+
+Le rescore P2 écarte, avant toute dépense :
+- les offres **mal notées** : `--rescore-min-score N` (score P1 minimum, 6 par défaut) ;
+- les offres **trop vieilles** : `--rescore-from-date AAAA-MM-JJ` (colonne « Date offre ») ;
+- les offres **plus en ligne** : vérification automatique et gratuite sur la page publique LinkedIn
+  (0 crédit RapidAPI). Une offre fermée aux candidatures ou supprimée est marquée dans le Sheets
+  (colonnes « Statut offre », « Date statut offre », « Motif statut offre ») et ne sera plus
+  ni revérifiée ni rescorée. `--no-online-check` désactive la vérification.
+
+```powershell
+# 1. Crédits RapidAPI restants ce mois-ci (cet appel peut lui-même coûter 1 crédit)
+python main.py --api-quota
+
+# 2. Décompte à blanc : nb d'offres, crédits RapidAPI nécessaires, coût Claude estimé.
+#    Rien n'est appelé ni écrit — ajuster les filtres jusqu'à rentrer dans le quota.
+python main.py --rescore-p2 --rescore-min-score 7 --rescore-from-date 2026-12-01 --dry-run
+
+# 3. Lancer pour de bon (ajouter --enrich-limit N pour plafonner les crédits RapidAPI)
+python main.py --rescore-p2 --rescore-min-score 7 --rescore-from-date 2026-12-01
+
+# Marquer les offres fermées sans rien dépenser : --enrich-limit 0 vérifie et marque,
+# puis ne score que les offres déjà dans le cache API (et s'arrête s'il n'y en a aucune)
+python main.py --rescore-p2 --rescore-min-score 5 --rescore-from-date 2026-11-01 --enrich-limit 0
+```
+
+La P2 tourne sur Claude Sonnet 5.5 (~0,04 $ par offre) ; la P1 sur Claude Haiku 5.5.
+
 ### Enrichissement RapidAPI
 
 Il n'existe pas de commande d'enrichissement seul. L'enrichissement se fait :

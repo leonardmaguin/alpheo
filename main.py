@@ -253,7 +253,7 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
         label = "sans P2"
     print(f"\n[Rescore P2] Lecture du Sheets (Score P1 >= {min_score}, {label})...")
     result = service.spreadsheets().values().get(
-        spreadsheetId=sid, range=f"{TAB_NAME}!A2:AC5000"
+        spreadsheetId=sid, range=f"{TAB_NAME}!A2:{_col_letter(len(COLUMNS) - 1)}10000"
     ).execute()
     rows = result.get("values", [])
 
@@ -261,6 +261,8 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
         idx = COLUMNS.index(name)
         return lambda row: row[idx] if idx < len(row) else ""
 
+    get_offer_status = col("Statut offre")
+    already_gone = 0
     get_score_p1   = col("Score P1 /10")
     get_date_p2    = col("Date P2")
     get_url        = col("URL")
@@ -296,6 +298,11 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
             # Sans date, on ne peut pas garantir que l'offre est récente → ignorée.
             if from_date and get_email_date(row)[:10] < from_date:
                 continue
+            # Déjà constatée fermée ou supprimée lors d'un rescore précédent : ni
+            # revérifiée ni rescorée (--rescore-id passe outre).
+            if get_offer_status(row):
+                already_gone += 1
+                continue
         try:
             score_p1 = int(score_p1_raw) if score_p1_raw else 0
         except ValueError:
@@ -317,6 +324,8 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
 
     if from_date and not only_id:
         print(f"[Rescore P2] Filtre : Date offre >= {from_date}")
+    if already_gone:
+        print(f"[Rescore P2] {already_gone} offre(s) déjà marquée(s) fermée(s)/supprimée(s) (col. Statut offre) — ignorées")
     if not to_rescore:
         print("[Rescore P2] Aucune offre à rescorer.")
         return
@@ -336,6 +345,13 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
                 print(f"  {label:9} | ligne {j['sheet_row']} | {j['title']} @ {j['company']}")
         if unknown:
             print(f"[Rescore P2] {unknown} offre(s) au statut inconnu (LinkedIn n'a pas répondu) — conservées")
+        if gone:
+            if dry_run:
+                print(f"[Rescore P2] --dry-run : statut non écrit (le serait dans les colonnes Statut offre / Date / Motif)")
+            else:
+                from sheets_output import mark_offer_status
+                n = mark_offer_status(service, sid, [(j["sheet_row"], statuses[j["url"]]) for j in gone])
+                print(f"[Rescore P2] {n} ligne(s) marquée(s) dans le Sheets (Statut offre, Date statut offre, Motif statut offre)")
         to_rescore = [j for j in to_rescore if j not in gone]
         if not to_rescore:
             print("[Rescore P2] Aucune offre encore en ligne.")

@@ -67,7 +67,18 @@ COLUMNS = [
     "Answer Questions",     # commande CLI pour déclencher les réponses aux questions
     "Adapt CV",             # date de génération du prompt (rempli par --adapt-cv)
     "Adapted CV",           # lien vers l'onglet Adapt CV (rempli par --adapt-cv)
+    "Statut offre",         # Fermée / Supprimée — vérifié sur LinkedIn par --rescore-p2 (vide = en ligne ou non vérifiée)
+    "Date statut offre",    # date de la vérification qui a constaté la fermeture
+    "Motif statut offre",   # motif lisible de la fermeture
 ]
+
+# Colonnes du statut de l'offre sur LinkedIn : écrites uniquement par
+# mark_offer_status(), jamais par la P2 (qui les remettrait à vide).
+OFFER_STATUS_COLUMNS = ("Statut offre", "Date statut offre", "Motif statut offre")
+OFFER_STATUS_LABELS = {
+    "closed":  ("Fermée", "Ne prend plus de candidatures (LinkedIn)"),
+    "removed": ("Supprimée", "Offre retirée de LinkedIn (page introuvable)"),
+}
 
 ADAPT_CV_TAB = "Adapt CV"
 ADAPT_CV_COLUMNS = ["ID LinkedIn", "Entreprise — Titre", "Prompt"]
@@ -283,6 +294,7 @@ def write_duplicates(dups: list[tuple[dict, str]], spreadsheet_id: str = "") -> 
     service = get_sheets_service()
     spreadsheet_id = get_or_create_spreadsheet(service, spreadsheet_id)
     ensure_dup_tab(service, spreadsheet_id)
+    sync_header_columns(service, spreadsheet_id)
     known = get_duplicate_ids(service, spreadsheet_id)
     rows, seen = [], set()
     for job, original_id in dups:
@@ -409,6 +421,9 @@ def job_to_row(job: dict) -> list:
         f'python main.py --answer-questions {_linkedin_id(job.get("url", ""))}',  # Answer Questions
         "",  # Adapt CV — manuel
         "",  # Adapted CV — rempli par --adapt-cv
+        "",  # Statut offre — rempli par --rescore-p2 (vérification LinkedIn)
+        "",  # Date statut offre
+        "",  # Motif statut offre
     ]
 
 
@@ -459,7 +474,7 @@ def job_to_p2_updates(job: dict, row_num: int) -> list[dict]:
     p2_start_idx = COLUMNS.index(P2_START_COL)
     updates = []
     for i in range(p2_start_idx, len(COLUMNS)):
-        if COLUMNS[i] in MANUAL_COLUMNS:
+        if COLUMNS[i] in MANUAL_COLUMNS or COLUMNS[i] in OFFER_STATUS_COLUMNS:
             continue
         col = _col_letter(i)
         updates.append({
@@ -467,6 +482,70 @@ def job_to_p2_updates(job: dict, row_num: int) -> list[dict]:
             "values": [[full_row[i]]],
         })
     return updates
+
+
+def sync_header_columns(service, spreadsheet_id: str):
+    """
+    Ajoute en fin d'en-tête les colonnes que le code connaît mais pas encore la
+    feuille (onglets Offres et Doublons), en élargissant la grille si besoin.
+    Ne touche à rien si l'en-tête existant ne correspond pas au début de la
+    liste attendue : mieux vaut signaler qu'écrire au mauvais endroit.
+    """
+    meta = service.spreadsheets().get(spreadsheetId=spreadsheet_id, fields="sheets.properties").execute()
+    props = {s["properties"]["title"]: s["properties"] for s in meta["sheets"]}
+    for tab, expected in ((TAB_NAME, COLUMNS), (DUP_TAB, DUP_COLUMNS)):
+        if tab not in props:
+            continue
+        header = service.spreadsheets().values().get(
+            spreadsheetId=spreadsheet_id, range=f"{tab}!1:1"
+        ).execute().get("values", [[]])
+        header = header[0] if header else []
+        if not header or len(header) >= len(expected):
+            continue
+        if header != expected[:len(header)]:
+            print(f"[Sheets] En-tête de « {tab} » différent du code — colonnes non ajoutées")
+            continue
+        grid_cols = props[tab]["gridProperties"].get("columnCount", 0)
+        if grid_cols < len(expected):
+            service.spreadsheets().batchUpdate(
+                spreadsheetId=spreadsheet_id,
+                body={"requests": [{"appendDimension": {
+                    "sheetId": props[tab]["sheetId"], "dimension": "COLUMNS",
+                    "length": len(expected) - grid_cols,
+                }}]},
+            ).execute()
+        missing = expected[len(header):]
+        service.spreadsheets().values().update(
+            spreadsheetId=spreadsheet_id,
+            range=f"{tab}!{_col_letter(len(header))}1",
+            valueInputOption="RAW",
+            body={"values": [missing]},
+        ).execute()
+        print(f"[Sheets] Colonnes ajoutées à « {tab} » : {', '.join(missing)}")
+
+
+def mark_offer_status(service, spreadsheet_id: str, marks: list[tuple[int, str]]) -> int:
+    """
+    Écrit Statut / Date / Motif pour les offres fermées ou supprimées sur LinkedIn.
+    marks : [(numéro de ligne dans Offres, "closed" | "removed")]. Retourne le nombre écrit.
+    """
+    if not marks:
+        return 0
+    sync_header_columns(service, spreadsheet_id)
+    first = _col_letter(COLUMNS.index(OFFER_STATUS_COLUMNS[0]))
+    last = _col_letter(COLUMNS.index(OFFER_STATUS_COLUMNS[-1]))
+    today = now_stamp()
+    data = []
+    for row_num, status in marks:
+        label, motif = OFFER_STATUS_LABELS[status]
+        data.append({"range": f"{TAB_NAME}!{first}{row_num}:{last}{row_num}",
+                     "values": [[label, today, motif]]})
+    for i in range(0, len(data), 200):
+        service.spreadsheets().values().batchUpdate(
+            spreadsheetId=spreadsheet_id,
+            body={"valueInputOption": "USER_ENTERED", "data": data[i:i + 200]},
+        ).execute()
+    return len(data)
 
 
 def write_jobs_to_sheets(jobs: list[dict], spreadsheet_id: str = "") -> str:
@@ -477,6 +556,7 @@ def write_jobs_to_sheets(jobs: list[dict], spreadsheet_id: str = "") -> str:
     service = get_sheets_service()
     spreadsheet_id = get_or_create_spreadsheet(service, spreadsheet_id)
     ensure_header(service, spreadsheet_id)
+    sync_header_columns(service, spreadsheet_id)
     existing_ids, _ = get_sheets_job_state(service, spreadsheet_id)
 
     new_jobs = [j for j in jobs if _linkedin_id(j.get("url", "")) not in existing_ids]

@@ -114,7 +114,7 @@ python main.py --rescore-p2 --rescore-min-score 7 --rescore-from-date 2026-12-01
 **Quand l'utiliser :** après des erreurs 429 Claude en P2, après correction du prompt P2, ou pour scorer des offres ajoutées sans P2.
 
 - Lit les lignes du Sheets avec Score P1 >= min_score **et Date P2 vide** (sauf avec `--rescore-force`), et Date offre >= `--rescore-from-date` si fourni
-- Ignore les offres **plus en ligne** : page publique LinkedIn (`check_linkedin_status()` dans `job_api.py`, gratuite, 0 crédit) — 404 = supprimée, classe `closed-job` = fermée. Statut inconnu (LinkedIn ne répond pas) → offre conservée. `--no-online-check` pour sauter la vérification
+- Ignore les offres **plus en ligne** : page publique LinkedIn (`check_linkedin_status()` dans `job_api.py`, gratuite, 0 crédit) — 404 = supprimée, classe `closed-job` = fermée. Statut inconnu (LinkedIn ne répond pas) → offre conservée. Une offre fermée est marquée dans les colonnes AS-AU (hors `--dry-run`) et n'est plus revérifiée ni rescorée ensuite. `--no-online-check` pour sauter la vérification
 - Affiche un décompte (offres en cache = 0 crédit, offres à enrichir = 1 crédit chacune, coût Claude estimé) ; `--dry-run` s'arrête là
 - Enrichit via RapidAPI (ou cache), puis lance P2
 - Met à jour : Date P2, Score P2, Reco P2, et toutes les colonnes P2
@@ -156,7 +156,7 @@ python tools/transcribe.py calls/appel.m4a --language en
 
 URL : https://docs.google.com/spreadsheets/d/1n5dLkWlhrKI23pz9prjERm_R_wsdhEcq6SJcisSVHjk
 
-### Onglet "Offres" — 43 colonnes
+### Onglet "Offres" — 47 colonnes
 
 | Col | Nom | Rempli par |
 |-----|-----|------------|
@@ -203,11 +203,16 @@ URL : https://docs.google.com/spreadsheets/d/1n5dLkWlhrKI23pz9prjERm_R_wsdhEcq6S
 | AO | Response 3 | Code |
 | AP | Answer Questions | Code — commande CLI à copier-coller |
 | AQ | Adapt CV | **Manuel** |
+| AR | Adapted CV | Code — lien vers l'onglet Adapt CV (`--adapt-cv`) |
+| AS | Statut offre | Code — `Fermée` / `Supprimée` sur LinkedIn, constaté par `--rescore-p2` (vide = en ligne ou non vérifiée) |
+| AT | Date statut offre | Code — date de la vérification |
+| AU | Motif statut offre | Code — motif lisible (ne prend plus de candidatures / page introuvable) |
 
 **Règles importantes :**
 - Colonnes A-C : figées après insertion, jamais écrasées
 - Colonnes D-G (Date P1 → Go P2?) : écrites à l'insertion puis uniquement par `--rescore-p1` (P1_START_COL) — la P2 n'y écrit jamais (Résumé P1 et Go P2? viennent de `p1_reason` / `p1_go`, pas de `reject_reason` / `hard_reject` que la P2 réécrit)
 - Colonnes H+ : écrasées par le scoring P2 (P2_START_COL = "Date P2")
+- Colonnes AS-AU (`OFFER_STATUS_COLUMNS`) : écrites uniquement par `mark_offer_status()`, jamais par la P2. Ajoutées à l'en-tête (Offres et Doublons) par `sync_header_columns()` si la feuille ne les a pas encore
 - Colonnes manuelles (`MANUAL_COLUMNS`) : jamais écrasées par le code — Score User, Reco User, Motif User, Statut, Comm, Question 1/2/3, Adapt CV
 - Dédoublonnage par **ID LinkedIn** (col B) à chaque insertion et avant tout scoring
 - Les offres sont triées par score décroissant à l'insertion
