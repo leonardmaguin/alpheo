@@ -185,7 +185,7 @@ P1_SCHEMA = {
 }
 
 _P2_STRING_FIELDS = [
-    "reject_reason", "salary_estimate", "company_size", "company_funding",
+    "reject_reason", "salary_displayed", "salary_estimate", "company_size", "company_funding",
     "company_description", "strengths", "red_flags", "summary",
 ]
 P2_SCHEMA = {
@@ -443,6 +443,7 @@ def build_pass2_prompt(job: dict, profile: dict) -> str:
   "score_total": 7,
   "recommendation": "GO",
   "dutch_required": "",
+  "salary_displayed": "",
   "salary_estimate": "90-110k€ brut/an (estimé d'après le secteur et la séniorité)",
   "company_size": "~80 personnes",
   "company_funding": "Série B",
@@ -467,6 +468,7 @@ Règles de scoring :
 - score_total : (role×0.5 + company×0.3 + location×0.2), arrondi, puis bonus éventuel de la préférence actuelle (plafonné à 10)
 - recommendation : "GO" si score_total >= 6 et hard_reject=false, "NO GO" sinon
 - dutch_required : "mandatory" si le néerlandais est explicitement requis, "preferred" si mentionné comme un atout, "" si pas mentionné
+- salary_displayed : salaire de CE poste réellement affiché dans le titre ou la description (ex: "Compensation: €55,000 - €65,000 / year" → "55-65k€ brut/an"), recopié fidèlement avec sa période et brut/net s'ils sont précisés. "" si aucun. Ignore les autres montants : chèques-repas, budgets, CA, levées de fonds, primes isolées, avantages
 - salary_estimate : si non mentionné, estime d'après secteur/taille/séniorité/localisation. Format "X-Yk€ brut/an"
 - company_size : estime d'après la description (ex: "~50 personnes", "200-500", "1000+"). "" si vraiment impossible à estimer.
 - company_funding : infère depuis la description (ex: "Série A", "Série B", "Bootstrapped", "Corporate / filiale", "Scale-up cotée", "Inconnu")
@@ -510,6 +512,9 @@ def score_pass2_single(job: dict, profile: dict, client: anthropic.Anthropic) ->
         scored.score_location = result.get("score_location", 0)
         scored.score_total = round(result.get("score_total", 0) or 0)
         scored.salary_estimate = result.get("salary_estimate", "")
+        # Salaire affiché : ni l'alerte email ni RapidAPI ne le fournissent, la P2 le relève
+        if result.get("salary_displayed") and not scored.salary:
+            scored.salary = result["salary_displayed"]
         scored.strengths = result.get("strengths", "")
         scored.red_flags = result.get("red_flags", "")
         scored.summary = result.get("summary", "")

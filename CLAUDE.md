@@ -194,7 +194,7 @@ URL : https://docs.google.com/spreadsheets/d/1n5dLkWlhrKI23pz9prjERm_R_wsdhEcq6S
 | U | Entreprise | Code — nom de l'entreprise |
 | V | Localisation | Code |
 | W | Dutch Required? | Claude P2 — mandatory / preferred / vide |
-| X | Salaire affiché | Code |
+| X | Salaire affiché | Claude P2 — salaire réellement affiché dans le titre ou la description (ni l'alerte email ni RapidAPI ne le fournissent) |
 | Y | Salaire estimé | Claude P2 |
 | Z | Description entreprise | Claude P2 — résumé 2-3 phrases |
 | AA | Résumé | Claude P2 — analyse complète |
@@ -302,7 +302,7 @@ Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variati
 **Passe 2 (individuel)**
 - 1 appel Claude par offre, 5 workers en parallèle
 - Input : profil complet + description complète (non tronquée), `max_tokens=10000` (réflexion incluse, doublé à chaque essai, 3 essais)
-- Output JSON : `{hard_reject, score_role, score_company, score_location, score_total, recommendation, dutch_required, salary_estimate, company_size, company_funding, company_description, strengths, red_flags, summary}`
+- Output JSON : `{hard_reject, score_role, score_company, score_location, score_total, recommendation, dutch_required, salary_displayed, salary_estimate, company_size, company_funding, company_description, strengths, red_flags, summary}`
 - Déclenché si : score P1 >= 5 **et** description disponible (> 150 chars)
 - En cas d'erreur Claude (429, timeout) : `p2_failed=True` → ligne non écrasée dans le Sheets
 
