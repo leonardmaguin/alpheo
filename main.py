@@ -157,10 +157,15 @@ def run_rescore_p1():
     get_location = col("Localisation")
     get_salary   = col("Salaire affiché")
     get_date_off = col("Date offre")
+    get_go_p2    = col("Go P2?")
 
+    from sheets_output import ARCHIVE_MARK
     to_rescore = []
     for i, row in enumerate(rows):
         if get_date_p1(row):
+            continue
+        # Offres hors fenêtre de scoring (--score-days) : gardées pour l'analyse, jamais scorées
+        if get_go_p2(row) == ARCHIVE_MARK:
             continue
         url = get_url(row)
         if not url:
@@ -761,6 +766,11 @@ def main():
     parser.add_argument("--no-enrich", action="store_true", help="Désactive l'enrichissement via API")
     parser.add_argument("--no-agency-emails", action="store_true",
                         help="Ne lit que les alertes LinkedIn, pas les emails des cabinets (agency_emails.py)")
+    parser.add_argument("--only-agency-emails", action="store_true",
+                        help="Ne lit que les emails des cabinets, pas les alertes LinkedIn")
+    parser.add_argument("--score-days", type=int, default=None, metavar="N",
+                        help="Score seulement les offres des N derniers jours (Date offre) ; les plus anciennes "
+                             "sont écrites dans le Sheets sans scoring (Go P2? = ARCHIVE), pour l'analyse")
     parser.add_argument("--enrich-limit", type=int, default=None, metavar="N",
                         help="Limite le nombre d'appels API réels (ex: --enrich-limit 1 pour tester)")
     parser.add_argument("--no-sheets", action="store_true", help="N'écrit pas dans Google Sheets")
@@ -876,6 +886,10 @@ def main():
         )
         return
 
+    if args.only_agency_emails and args.no_agency_emails:
+        print("\n--only-agency-emails et --no-agency-emails s'excluent : choisir l'un des deux.")
+        return
+
     # --- Chargement de l'état du Sheets (avant la collecte : un email de cabinet
     # déjà traité ne repasse pas par l'extraction Claude) ---
     existing_ids: set = set()
@@ -911,7 +925,7 @@ def main():
             print(f"\n[1/4] Collecte fenêtre glissante : J-{end_day} à J-{args.from_day}...")
         else:
             print(f"\n[1/4] Collecte des {args.days} dernier(s) jour(s)...")
-        raw_jobs = [j.to_dict() for j in collect_jobs_from_gmail(
+        raw_jobs = [] if args.only_agency_emails else [j.to_dict() for j in collect_jobs_from_gmail(
             days_back=end_day,
             skip_days=args.from_day,
         )]
@@ -941,6 +955,18 @@ def main():
         print(f"     → {len(duplicates)} republication(s) d'offres déjà connues (onglet Doublons, non scorées)")
         if not args.no_sheets and not args.test and not args.test_one:
             write_duplicates(duplicates, spreadsheet_id=SPREADSHEET_ID)
+
+    # Hors fenêtre de scoring : écrites sans P1 ni P2 (base d'offres pour l'analyse)
+    if args.score_days is not None:
+        from timeutil import to_local_date
+        from datetime import timedelta
+        cutoff = to_local_date(datetime.now(timezone.utc) - timedelta(days=args.score_days))
+        archived = [j for j in new_jobs if j.get("email_date") and j["email_date"] < cutoff]
+        new_jobs = [j for j in new_jobs if j not in archived]
+        if archived:
+            print(f"     → {len(archived)} offre(s) antérieure(s) au {cutoff} : écrites sans scoring (Go P2? = ARCHIVE)")
+            if not args.no_sheets and not args.test and not args.test_one:
+                write_jobs_to_sheets([{**j, "archived": True} for j in archived], spreadsheet_id=SPREADSHEET_ID)
 
     if not new_jobs:
         print("Aucune nouvelle offre à scorer.")

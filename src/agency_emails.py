@@ -10,6 +10,12 @@ RapidAPI ni par la vérification LinkedIn.
 Identifiant d'une offre (colonne « ID LinkedIn ») : mail-<id du message Gmail>, suivi de
 -2, -3… pour la 2e, 3e offre d'un même email. Il est dérivé de l'URL (lien direct vers
 l'email) par sheets_output._linkedin_id, comme l'ID LinkedIn l'est d'une URL /jobs/view/.
+
+Cas particulier, les alertes Movemeon (jobalerts@movemeon.com) : l'email ne donne que deux
+lignes, mais son lien « View Role » (portal.movemeon.com/jobs/<id>?code=…) ouvre l'API
+publique de Movemeon, qui renvoie l'offre complète — sans appel Claude. ID : movemeon-<id>.
+Le récap hebdo Movemeon (newsletter) pointe vers des pages réservées aux connectés : ses
+offres sont extraites de l'email comme les autres, avec une ligne de description (P1 seule).
 """
 
 import html
@@ -20,19 +26,26 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 
 import anthropic
+import requests
 
 from gmail_collector import (
     JobOffer, get_gmail_service, decode_email_body,
     _execute_with_retry, _get_message_with_retry, GMAIL_GET_DELAY,
 )
-from scorer import _call_json, MODEL_P1, explain_api_error
+from scorer import _call_json, MODEL_P1, explain_api_error, FATAL_API_ERRORS
 from timeutil import to_local_date
 
 # Domaine de l'expéditeur → nom du cabinet (colonne Source). Ajouter une ligne suffit.
+# Un sous-domaine compte (newsletter.movemeon.com, sarbacane.bluebirds.partners…).
 AGENCY_SENDERS = {
     "vividresourcing.com": "Vivid Resourcing",
     "g2recruitment.com": "G2 Recruitment",
+    "bluebirds.partners": "BlueBirds",
+    "movemeon.com": "Movemeon",
 }
+
+MOVEMEON_JOB_RE = re.compile(r"portal\.movemeon\.com/jobs/(\d+)\?code=([A-Za-z0-9_-]+)")
+MOVEMEON_API = "https://prod-api.movemeon.com/job-listings/public/{id}"
 
 # Au-delà, le texte est tronqué avant l'extraction (signature et historique en fin d'email)
 MAX_EMAIL_CHARS = 15000
@@ -65,7 +78,9 @@ EXTRACT_SYSTEM = """Tu extrais les offres d'emploi ou de mission d'un email envo
 
 Règles :
 - Une offre = un poste ou une mission précise (un intitulé de poste). Un email peut en contenir 0, 1 ou plusieurs.
-- Relance générique sans poste précis (« êtes-vous disponible ? », « plusieurs clients recrutent »), simple suivi de conversation, newsletter : renvoie offers = [].
+- Relance générique sans poste précis (« êtes-vous disponible ? », « plusieurs clients recrutent »), simple suivi de conversation, newsletter éditoriale, webinaire : renvoie offers = [].
+- Une offre listée plusieurs fois dans l'email (plusieurs rubriques) n'est renvoyée qu'une fois.
+- Une offre de recrutement interne du cabinet lui-même (il recrute pour sa propre équipe) est une offre comme une autre : company = le cabinet.
 - title : l'intitulé du poste, tel qu'écrit (sans « Freelance » ni le lieu s'ils sont en suffixe).
 - company : le client final s'il est nommé ; sinon une courte description anonyme entre parenthèses telle que donnée par l'email, ex. « (Confidentiel — AI consultancy, PME) ». Jamais le nom du cabinet de recrutement.
 - location : ville / région / pays, et le rythme sur site s'il est donné (ex. « Brussels — hybride 2 j/sem. sur site »). Vide si inconnu.
@@ -143,9 +158,11 @@ def _agency_of(sender: str) -> str:
 
 def extract_offers(client: anthropic.Anthropic, subject: str, text: str) -> list[dict]:
     """Offres contenues dans un email (liste vide si aucune)."""
+    # Liens de tracking (souvent plusieurs centaines de caractères) : inutiles et coûteux
+    text = re.sub(r"\(?https?://\S{150,}\)?", "", text)
     content = f"Objet : {subject}\n\n{text[:MAX_EMAIL_CHARS]}"
     result = _call_json(
-        client, model=MODEL_P1, effort="low", schema=EXTRACT_SCHEMA, max_tokens=8000,
+        client, model=MODEL_P1, effort="low", schema=EXTRACT_SCHEMA, max_tokens=16000,
         system=EXTRACT_SYSTEM, messages=[{"role": "user", "content": content}],
     )
     return [o for o in result.get("offers", []) if o.get("title", "").strip()]
@@ -160,6 +177,68 @@ def _description(offer: dict, agency: str, sender: str) -> str:
     if offer.get("location"):
         header.append(f"Lieu : {offer['location']}")
     return "\n".join(header) + "\n\n" + offer.get("description", "").strip()
+
+
+def _movemeon_salary(job: dict) -> str:
+    sal = job.get("salary") or {}
+    unit = ((sal.get("currency") or {}).get("unit")) or "€"
+    def rng(lo, hi, suffix):
+        if lo and hi and lo != hi:
+            return f"{lo:,}–{hi:,} {unit}{suffix}".replace(",", " ")
+        v = hi or lo
+        return f"{v:,} {unit}{suffix}".replace(",", " ") if v else ""
+    parts = [p for p in (rng(sal.get("minYearly"), sal.get("maxYearly"), "/an"),
+                         rng(sal.get("minDayRate"), sal.get("maxDayRate"), "/jour")) if p]
+    if parts:
+        return " ; ".join(parts)
+    return "Compétitif (non chiffré)" if job.get("salaryType") == "COMPETETIVE" else ""
+
+
+def fetch_movemeon_offer(role_id: str, code: str) -> dict | None:
+    """Offre complète depuis l'API publique Movemeon (le code vient du lien de l'email)."""
+    try:
+        r = requests.get(MOVEMEON_API.format(id=role_id), params={"code": code},
+                         headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+    except requests.RequestException as e:
+        print(f"[Cabinets] Movemeon {role_id} : erreur réseau ({type(e).__name__})")
+        return None
+    if r.status_code != 200:
+        # 403 « Invalid or expired access code » : le code du lien expire après quelques jours
+        if r.status_code != 403:
+            print(f"[Cabinets] Movemeon {role_id} : HTTP {r.status_code}")
+        return None
+    job = (r.json() or {}).get("results")
+    if not isinstance(job, dict) or not job.get("title"):
+        return None
+    locs = job.get("locations") or []
+    location = " / ".join(", ".join(x for x in (l.get("city"), l.get("country")) if x) for l in locs)
+    flex = {"HYBRID": "hybride", "REMOTE": "full remote", "ON_SITE": "sur site", "ONSITE": "sur site"}.get(
+        job.get("flexibility") or "", (job.get("flexibility") or "").lower())
+    if flex:
+        location = f"{location} — {flex}" if location else flex
+    company = "" if job.get("isConfidential") else ((job.get("company") or {}).get("name") or "")
+    contract = {"PERMANENT": "CDI", "INTERIM": "Freelance / mission", "FREELANCE": "Freelance",
+                "CONTRACT": "Freelance / mission"}.get(job.get("contractType") or "", job.get("contractType") or "")
+    sections = [
+        job.get("hook", ""),
+        ("Entreprise :\n" + job["aboutCompany"]) if job.get("aboutCompany") else "",
+        html_to_text(job.get("jobDescription") or ""),
+        ("Prérequis :\n" + "\n".join(f"- {x}" for x in job["mainRequirements"])) if job.get("mainRequirements") else "",
+        ("Pourquoi postuler :\n" + job["whyApply"]) if job.get("whyApply") else "",
+        job.get("additionalDetails", ""),
+    ]
+    langs = ", ".join(l.get("name", "") for l in job.get("languages") or [])
+    years = (job.get("totalYearsExperience") or {}).get("min")
+    extra = [f"Langues : {langs}" if langs else "", f"Expérience : {years} ans minimum" if years else ""]
+    return {
+        "title": job["title"].strip(),
+        "company": company or "(Confidentiel)",
+        "location": location,
+        "contract": contract,
+        "rate": _movemeon_salary(job),
+        "description": "\n\n".join(x.strip() for x in sections + ["\n".join(e for e in extra if e)] if x and x.strip()),
+        "industry": ", ".join(c.get("name", "") for c in job.get("industryCategories") or []),
+    }
 
 
 def collect_jobs_from_agency_emails(days_back: int = 1, skip_days: int = 0,
@@ -204,7 +283,9 @@ def collect_jobs_from_agency_emails(days_back: int = 1, skip_days: int = 0,
 
     client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
     jobs: list[JobOffer] = []
-    empty = 0
+    seen_mm: set = set()
+    empty = mm_expired = not_read = 0
+    claude_down = False
     for i, m in enumerate(to_read):
         full = _get_message_with_retry(service, m["id"])
         if i + 1 < len(to_read):
@@ -217,16 +298,51 @@ def collect_jobs_from_agency_emails(days_back: int = 1, skip_days: int = 0,
             continue
         subject = _header(full, "Subject")
         sender_name = re.sub(r"\s*<.*>", "", sender).strip('" ') or sender
+        body = decode_email_body(full)
+        ms = int(full.get("internalDate", 0))
+        email_date = to_local_date(datetime.fromtimestamp(ms / 1000, tz=timezone.utc)) if ms else ""
+
+        # Alerte Movemeon : l'offre complète vient de l'API publique, pas de Claude.
+        # Code expiré (alerte de plus de quelques jours) : repli sur l'extraction de l'email.
+        mm_links = list(dict.fromkeys(MOVEMEON_JOB_RE.findall(body)))
+        mm_done = 0
+        for role_id, code in (mm_links if agency == "Movemeon" else []):
+            if f"movemeon-{role_id}" in known_ids or f"movemeon-{role_id}" in seen_mm:
+                mm_done += 1
+                continue
+            o = fetch_movemeon_offer(role_id, code)
+            if o:
+                seen_mm.add(f"movemeon-{role_id}")
+                mm_done += 1
+                jobs.append(JobOffer(
+                    id=f"movemeon-{role_id}",
+                    title=o["title"], company=o["company"], location=o["location"],
+                    description=_description(o, agency, "alerte Movemeon"),
+                    url=f"https://portal.movemeon.com/jobs/{role_id}?code={code}",
+                    source=f"Email {agency}", salary=o["rate"], email_date=email_date,
+                ))
+        if mm_done:
+            continue
+        if mm_links and agency == "Movemeon":
+            mm_expired += 1
+
+        if claude_down:
+            not_read += 1
+            continue
         try:
-            offers = extract_offers(client, subject, html_to_text(decode_email_body(full)))
+            offers = extract_offers(client, subject, html_to_text(body))
+        except FATAL_API_ERRORS as e:
+            # Limite de dépense, clé invalide… : inutile d'essayer les emails suivants
+            print(f"[Cabinets] Claude indisponible — extraction arrêtée : {explain_api_error(e)}")
+            claude_down = True
+            not_read += 1
+            continue
         except (ValueError, anthropic.APIError) as e:
             print(f"[Cabinets] Extraction impossible — « {subject} » : {explain_api_error(e)}")
             continue
         if not offers:
             empty += 1
             continue
-        ms = int(full.get("internalDate", 0))
-        email_date = to_local_date(datetime.fromtimestamp(ms / 1000, tz=timezone.utc)) if ms else ""
         for n, o in enumerate(offers):
             jobs.append(JobOffer(
                 id=f"mail-{m['id']}" + (f"-{n + 1}" if n else ""),
@@ -244,5 +360,8 @@ def collect_jobs_from_agency_emails(days_back: int = 1, skip_days: int = 0,
     print(f"[Cabinets] {len(messages)} email(s) de cabinet"
           + (f" ({skipped} déjà traité(s))" if skipped else "")
           + f" → {len(jobs)} offre(s)"
-          + (f", {empty} email(s) sans offre précise" if empty else ""))
+          + (f", {empty} email(s) sans offre précise" if empty else "")
+          + (f", {not_read} email(s) non lu(s) faute de Claude (repris au prochain scan)" if not_read else "")
+          + (f" — {mm_expired} alerte(s) Movemeon au lien expiré (repli sur l'email, description courte)"
+             if mm_expired else ""))
     return jobs

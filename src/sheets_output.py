@@ -345,15 +345,23 @@ import re as _re
 
 def _linkedin_id(url: str) -> str:
     """ID de l'offre (col. B) dérivé de son URL : l'ID LinkedIn d'une URL /jobs/view/ID,
-    ou mail-<id Gmail>[-N] pour une offre reçue par email d'un cabinet (agency_emails.py)."""
+    mail-<id Gmail>[-N] pour une offre reçue par email d'un cabinet, movemeon-<id> pour une
+    alerte Movemeon (agency_emails.py)."""
     m = _re.search(r"/jobs/view/(\d+)", url)
     if m:
         return m.group(1)
+    m = _re.search(r"portal\.movemeon\.com/(?:dashboard/candidate/)?jobs/(\d+)", url)
+    if m:
+        return f"movemeon-{m.group(1)}"
     m = _re.search(r"mail\.google\.com/.*#all/([0-9a-f]+)", url)
     if m:
         n = _re.search(r"[?&]offer=(\d+)", url)
         return f"mail-{m.group(1)}" + (f"-{n.group(1)}" if n else "")
     return ""
+
+
+# Go P2? d'une offre écrite sans scoring (hors fenêtre --score-days)
+ARCHIVE_MARK = "ARCHIVE"
 
 
 def is_linkedin_offer(url: str) -> bool:
@@ -397,7 +405,14 @@ def job_to_row(job: dict) -> list:
     # P1 en échec (erreur API, JSON illisible) : l'offre n'a PAS été évaluée.
     # On laisse Date P1 / Score P1 / Go P2? vides pour que --rescore-p1 la
     # reprenne — écrire un 0 ferait passer une panne pour un rejet définitif.
-    if job.get("p1_failed"):
+    if job.get("archived"):
+        # Hors fenêtre de scoring (--score-days) : gardée pour l'analyse, jamais scorée.
+        # ARCHIVE dans Go P2? écarte la ligne de --rescore-p1 (Date P1 vide).
+        date_p1 = ""
+        score_p1 = ""
+        go_p2_cell = ARCHIVE_MARK
+        resume_p1 = "Non scorée : offre antérieure à la fenêtre de scoring, gardée pour l'analyse"
+    elif job.get("p1_failed"):
         date_p1 = ""
         score_p1 = ""
         go_p2_cell = ""

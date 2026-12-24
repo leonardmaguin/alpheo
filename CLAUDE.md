@@ -1,7 +1,7 @@
 # Alpheo — Documentation pour Claude Code
 
 Outil de veille d'offres d'emploi automatisé.
-Scan les alertes LinkedIn et les offres envoyées par des cabinets de recrutement (Vivid Resourcing, G2 Recruitment…) par email, score chaque offre avec Claude en deux passes (P1 batch + P2 individuel), enrichit les meilleures via RapidAPI, exporte dans Google Sheets.
+Scan les alertes LinkedIn et les offres envoyées par des cabinets de recrutement (Vivid Resourcing, G2 Recruitment, BlueBirds, Movemeon) par email, score chaque offre avec Claude en deux passes (P1 batch + P2 individuel), enrichit les meilleures via RapidAPI, exporte dans Google Sheets.
 
 ## Architecture
 
@@ -75,7 +75,15 @@ python main.py --output-json results.json
 
 # Alertes LinkedIn uniquement, sans les emails des cabinets
 python main.py --no-agency-emails
+
+# Emails des cabinets uniquement (LinkedIn déjà scanné)
+python main.py --only-agency-emails
+
+# Rattrapage 6 mois : toutes les offres vont dans le Sheets, seules celles des 30 derniers jours sont scorées
+python main.py --only-agency-emails --days 180 --score-days 30
 ```
+
+`--score-days N` (valable aussi pour LinkedIn) : les offres dont la Date offre est antérieure à J-N sont écrites sans P1 ni P2, `Go P2? = ARCHIVE` et Résumé P1 explicatif — base d'offres pour l'analyse. `--rescore-p1` ignore les lignes ARCHIVE ; `--rescore-p2` aussi (pas de Score P1).
 
 La commande principale skip automatiquement les offres déjà dans le Sheets (par ID LinkedIn) — P1 et P2 ne tournent que sur les nouvelles offres.
 
@@ -292,7 +300,10 @@ Gmail est paginé (maxResults=500 par page) pour ne rater aucun email sur de lon
 
 ### Offres des cabinets de recrutement (`agency_emails.py`)
 Emails écrits à la main par des recruteurs (freelance surtout), HTML libre : 0, 1 ou plusieurs offres par email.
-- Expéditeurs : `AGENCY_SENDERS` en tête de `agency_emails.py` (domaine → nom du cabinet) — ajouter une ligne pour un nouveau cabinet
+- Expéditeurs : `AGENCY_SENDERS` en tête de `agency_emails.py` (domaine → nom du cabinet, sous-domaines inclus) — Vivid Resourcing, G2 Recruitment, BlueBirds (newsletter hebdo « Opportunités », plusieurs missions par email), Movemeon. Ajouter une ligne pour un nouveau cabinet
+- **Alertes Movemeon** (`jobalerts@movemeon.com`, 1 poste par email, 2 lignes de texte) : le lien « View Role » `portal.movemeon.com/jobs/<id>?code=…` ouvre l'API publique `prod-api.movemeon.com/job-listings/public/<id>?code=…` → offre complète (description, salaire/TJM, contrat, lieu), sans Claude. ID `movemeon-<id>`, URL = ce lien. Le code **expire après quelques jours** (403 « Invalid or expired access code ») : une alerte ancienne retombe sur l'extraction Claude de l'email (description courte → P1 seule)
+- **Récap hebdo Movemeon** (newsletter.movemeon.com) : liens vers `/dashboard/candidate/jobs/<id>`, réservés aux connectés (API 401) → offres extraites de l'email (entreprise | titre | salaire | lieu), P1 seule
+- Claude indisponible (limite de dépense, clé invalide) : l'extraction s'arrête au premier refus, les emails non lus seront repris au scan suivant
 - Claude Haiku (`MODEL_P1`, effort low, sortie structurée) extrait titre, client (ou description anonyme entre parenthèses), lieu, contrat, rémunération et recopie la description fidèlement. Relance générique sans poste précis → aucune offre
 - **ID (col B)** : `mail-<id message Gmail>`, `-2`, `-3`… pour les offres suivantes du même email. Dérivé de l'URL (col S, lien direct vers l'email : `https://mail.google.com/mail/?authuser=…[&offer=N]#all/<id>`) par `_linkedin_id()` → dédoublonnage, `--rescore-id`, `--answer-questions` et `--adapt-cv` marchent avec cet ID
 - Source (col AI) : `Email <cabinet>`. Salaire affiché : rémunération de l'email
