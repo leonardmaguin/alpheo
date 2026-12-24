@@ -7,7 +7,7 @@ Scanner automatique d'offres d'emploi avec scoring Claude.
 ```
 job-scanner/
 ├── main.py                  # Orchestrateur principal
-├── profile.yaml             # Ton profil et critères de matching
+├── cv/profile.yaml          # Ton profil et critères de matching (sur Drive)
 ├── requirements.txt
 ├── .env.example             # → copier en .env
 ├── credentials.json         # → à créer (Google Cloud)
@@ -134,7 +134,7 @@ python main.py --output-json results.json
 python main.py --adapt-cv 4379033220
 ```
 
-Crée un prompt complet dans l'onglet "Adapt CV" du Sheets (contexte offre + profile_memo.md).
+Crée un prompt complet dans l'onglet "Adapt CV" du Sheets (contexte offre + cv/profile_memo.md).
 Ensuite : ouvre l'onglet "Adapt CV", copie le prompt, colle-le dans l'interface Claude
 avec **le CV de base indiqué par la commande** en pièce jointe — Claude retourne le CV adapté en .docx.
 
@@ -279,7 +279,7 @@ Le script crée automatiquement un Google Sheets "Job Scanner" avec les colonnes
 
 ## Ajuster le profil
 
-Edite [profile.yaml](profile.yaml) pour modifier :
+Edite [cv/profile.yaml](cv/profile.yaml) pour modifier :
 - Les rôles cibles / à rejeter
 - Le salaire minimum
 - Les types d'entreprises

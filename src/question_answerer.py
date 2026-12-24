@@ -7,8 +7,8 @@ import os
 import anthropic
 import yaml
 
-PROFILE_PATH = os.path.join(os.path.dirname(__file__), "..", "profile.yaml")
-PROFILE_MEMO_PATH = os.path.join(os.path.dirname(__file__), "..", "profile_memo.md")
+PROFILE_PATH = os.path.join(os.path.dirname(__file__), "..", "cv", "profile.yaml")
+PROFILE_MEMO_PATH = os.path.join(os.path.dirname(__file__), "..", "cv", "profile_memo.md")
 
 
 def load_profile() -> dict:

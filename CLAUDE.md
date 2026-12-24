@@ -8,13 +8,14 @@ Scan les alertes LinkedIn et les offres envoyées par des cabinets de recrutemen
 ```
 Alpheo/
 ├── main.py                    # Orchestrateur — point d'entrée unique
-├── profile.yaml               # Profil de l'utilisateur + critères de scoring (éditable sans toucher au code)
 ├── requirements.txt
 ├── .env                       # Clés API (ne pas committer)
 ├── credentials.json           # OAuth Google (ne pas committer)
 ├── token.json                 # Token OAuth généré automatiquement (ne pas committer)
 ├── logs/                      # Un fichier .log par exécution (gitignored) — cf. src/run_log.py
-├── cv/                        # CV (gitignorés : *.docx, *.pdf) + profile_memo.md (gitignoré)
+├── cv/                        # Tout ce qui décrit le candidat (gitignoré, sur Drive) :
+│   ├── profile.yaml           #   profil + critères de scoring (éditable sans toucher au code)
+│   ├── profile_memo.md        #   mémo de parcours détaillé pour les candidatures
 │   ├── base/                  # CV de base : Business Systems (défaut) et General Manager (postes de direction)
 │   └── generated/             # Un dossier par candidature : AAAA-MM-JJ Entreprise/CV - Leonard Maguin.pdf (+ .docx)
 ├── calls/                     # Enregistrements d'appels et transcriptions (gitignored)
@@ -32,7 +33,7 @@ Alpheo/
     └── _fantastic_jobs_api.py # Archive Fantastic.Jobs (quota épuisé, gardé pour référence)
 ```
 
-**Fichiers personnels sur Google Drive (depuis 2026-12-24)** : `cv/`, `backups/` et `calls/` sont des jonctions Windows vers `H:\Mon Drive\Alpheo\` (Drive du compte Gmail personnel, jamais le Drive Alphalyr `G:`). Drive les sauvegarde ; le code y accède par les chemins habituels. Sur un nouveau PC : `cmd /c mklink /J cv "H:\Mon Drive\Alpheo\cv"` (idem backups, calls). `.env`, `credentials.json`, `token.json` restent hors Drive.
+**Fichiers personnels sur Google Drive (depuis 2026-12-24)** : `cv/` (CV, `profile.yaml`, `profile_memo.md`), `backups/` et `calls/` sont des jonctions Windows vers `H:\Mon Drive\Alpheo\` (Drive du compte Gmail personnel, jamais le Drive Alphalyr `G:`). Drive les sauvegarde ; le code y accède par les chemins habituels. Sur un nouveau PC : `cmd /c mklink /J cv "H:\Mon Drive\Alpheo\cv"` (idem backups, calls). `.env`, `credentials.json`, `token.json` restent hors Drive.
 
 ## Flux de données
 
@@ -266,9 +267,9 @@ Republications d'une offre déjà connue : même titre + même entreprise (norma
 
 Évite les re-requêtes à la RapidAPI. Toujours consulté avant tout appel API. Un appel échoué (429, quota) n'est pas mis en cache.
 
-## Profil de scoring (profile.yaml)
+## Profil de scoring (cv/profile.yaml)
 
-Tous les critères sont dans `profile.yaml` — **modifier ce fichier suffit** pour changer le comportement du scoring. C'est la **seule source de vérité** : les prompts P1 et P2 sont construits par `build_profile_block()` dans `scorer.py`, qui ne contient en dur que la mécanique (format JSON, pondérations, règles de lecture de la localisation). Ne jamais réécrire un critère du candidat dans le code.
+Tous les critères sont dans `cv/profile.yaml` — **modifier ce fichier suffit** pour changer le comportement du scoring. C'est la **seule source de vérité** : les prompts P1 et P2 sont construits par `build_profile_block()` dans `scorer.py`, qui ne contient en dur que la mécanique (format JSON, pondérations, règles de lecture de la localisation). Ne jamais réécrire un critère du candidat dans le code.
 
 **Orientation (depuis 2026-09-11) : AI Product Builder, pas management.**
 Le candidat cible les rôles où il construit lui-même des outils/produits internes avec l'IA (cf. `search_intent` dans `profile.yaml`). Les rôles de direction et de management hiérarchique lourd ne sont plus des strong match.

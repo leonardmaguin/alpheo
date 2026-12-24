@@ -11,7 +11,7 @@ import yaml
 
 import anthropic
 
-PROFILE_PATH = os.path.join(os.path.dirname(__file__), "..", "profile.yaml")
+PROFILE_PATH = os.path.join(os.path.dirname(__file__), "..", "cv", "profile.yaml")
 PRE_ENRICHMENT_THRESHOLD = 5  # score P1 min → déclenche enrichissement + P2
 ENRICHMENT_THRESHOLD = PRE_ENRICHMENT_THRESHOLD  # alias pour compatibilité
 
