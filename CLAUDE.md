@@ -1,7 +1,7 @@
 # Alpheo — Documentation pour Claude Code
 
 Outil de veille d'offres d'emploi automatisé.
-Scan les alertes LinkedIn par email, score chaque offre avec Claude en deux passes (P1 batch + P2 individuel), enrichit les meilleures via RapidAPI, exporte dans Google Sheets.
+Scan les alertes LinkedIn et les offres envoyées par des cabinets de recrutement (Vivid Resourcing, G2 Recruitment…) par email, score chaque offre avec Claude en deux passes (P1 batch + P2 individuel), enrichit les meilleures via RapidAPI, exporte dans Google Sheets.
 
 ## Architecture
 
@@ -22,6 +22,7 @@ Alpheo/
 │   └── transcribe.py          # Transcription locale d'un appel (faster-whisper) → calls/xxx.txt
 └── src/
     ├── gmail_collector.py     # Lecture des alertes LinkedIn depuis Gmail
+    ├── agency_emails.py       # Offres des emails de cabinets (AGENCY_SENDERS), extraites par Claude Haiku
     ├── scorer.py              # Scoring deux passes via Claude API (Haiku)
     ├── job_api.py             # Enrichissement RapidAPI (Jobs API by Patrick) + cache Sheets
     ├── sheets_output.py       # Export Google Sheets
@@ -34,10 +35,11 @@ Alpheo/
 
 ```
 Gmail (alertes LinkedIn) → parse texte brut → JobOffer[]
+Gmail (emails de cabinets) → extraction Claude Haiku → JobOffer[] (description incluse)
   → Filtre : exclut les offres déjà dans le Sheets (par ID LinkedIn, onglets Offres + Doublons)
   → Filtre : republications (même titre + entreprise, autre ID) → onglet Doublons, non scorées
   → Passe 1 (P1) : scoring batch Claude (1 appel pour toutes les offres) → score P1
-  → Filtre : offres score P1 >= 5 → enrichissement RapidAPI (description complète)
+  → Filtre : offres score P1 >= 5 → enrichissement RapidAPI (description complète) — sauf offres de cabinets, déjà décrites
   → Passe 2 (P2) : scoring individuel Claude (1 appel/offre, 5 workers) → analyse complète
   → Google Sheets (toutes les offres, rejetées incluses avec Go P2? = NO GO)
 ```
@@ -70,6 +72,9 @@ python main.py --enrich-limit 0
 
 # Sauvegarder aussi en JSON
 python main.py --output-json results.json
+
+# Alertes LinkedIn uniquement, sans les emails des cabinets
+python main.py --no-agency-emails
 ```
 
 La commande principale skip automatiquement les offres déjà dans le Sheets (par ID LinkedIn) — P1 et P2 ne tournent que sur les nouvelles offres.
@@ -284,6 +289,16 @@ Voir l'offre d'emploi : https://www.linkedin.com/comm/jobs/view/ID/?...
 L'ID est extrait et l'URL canonique `linkedin.com/jobs/view/ID/` est reconstituée.
 3 expéditeurs traités : `jobalerts-noreply@linkedin.com`, `jobs-listings@linkedin.com`, `jobs-noreply@linkedin.com`.
 Gmail est paginé (maxResults=500 par page) pour ne rater aucun email sur de longues fenêtres.
+
+### Offres des cabinets de recrutement (`agency_emails.py`)
+Emails écrits à la main par des recruteurs (freelance surtout), HTML libre : 0, 1 ou plusieurs offres par email.
+- Expéditeurs : `AGENCY_SENDERS` en tête de `agency_emails.py` (domaine → nom du cabinet) — ajouter une ligne pour un nouveau cabinet
+- Claude Haiku (`MODEL_P1`, effort low, sortie structurée) extrait titre, client (ou description anonyme entre parenthèses), lieu, contrat, rémunération et recopie la description fidèlement. Relance générique sans poste précis → aucune offre
+- **ID (col B)** : `mail-<id message Gmail>`, `-2`, `-3`… pour les offres suivantes du même email. Dérivé de l'URL (col S, lien direct vers l'email : `https://mail.google.com/mail/?authuser=…[&offer=N]#all/<id>`) par `_linkedin_id()` → dédoublonnage, `--rescore-id`, `--answer-questions` et `--adapt-cv` marchent avec cet ID
+- Source (col AI) : `Email <cabinet>`. Salaire affiché : rémunération de l'email
+- Pas d'enrichissement RapidAPI ni de vérification LinkedIn (`is_linkedin_offer()`) : la description est dans l'email ; `--rescore-p2` la relit dans la col AH
+- Un email dont une offre est déjà dans le Sheets n'est pas relu (0 appel Claude) ; un email sans offre est relu à chaque scan qui le couvre (~0,001 $)
+- Passe ensuite en P1 puis P2 comme une offre LinkedIn (même seuil)
 
 ### Dédoublonnage
 Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variations de paramètres de tracking. Complété par la détection des republications (titre + entreprise) décrite dans l'onglet « Doublons ».

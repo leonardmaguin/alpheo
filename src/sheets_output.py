@@ -344,8 +344,21 @@ MANUAL_COLUMNS = {"Score User", "Reco User", "Motif User", "Statut", "Comm",
 import re as _re
 
 def _linkedin_id(url: str) -> str:
+    """ID de l'offre (col. B) dérivé de son URL : l'ID LinkedIn d'une URL /jobs/view/ID,
+    ou mail-<id Gmail>[-N] pour une offre reçue par email d'un cabinet (agency_emails.py)."""
     m = _re.search(r"/jobs/view/(\d+)", url)
-    return m.group(1) if m else ""
+    if m:
+        return m.group(1)
+    m = _re.search(r"mail\.google\.com/.*#all/([0-9a-f]+)", url)
+    if m:
+        n = _re.search(r"[?&]offer=(\d+)", url)
+        return f"mail-{m.group(1)}" + (f"-{n.group(1)}" if n else "")
+    return ""
+
+
+def is_linkedin_offer(url: str) -> bool:
+    """Offre LinkedIn (enrichissable via RapidAPI, vérifiable en ligne) ou non (email de cabinet)."""
+    return bool(_re.search(r"/jobs/view/\d+", url))
 
 
 def job_to_row(job: dict) -> list:

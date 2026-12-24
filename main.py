@@ -29,9 +29,10 @@ sys.path.insert(0, str(Path(__file__).parent / "src"))
 from timeutil import now_stamp
 from run_log import start_run_log
 from gmail_collector import collect_jobs_from_gmail
+from agency_emails import collect_jobs_from_agency_emails
 from scorer import score_all_jobs, PRE_ENRICHMENT_THRESHOLD, ENRICHMENT_THRESHOLD
 from job_api import enrich_jobs_with_api
-from sheets_output import write_jobs_to_sheets, get_sheets_service, get_or_create_spreadsheet, COLUMNS, TAB_NAME, job_to_row, job_to_p1_updates, job_to_p2_updates, _col_letter, _linkedin_id, get_sheets_job_state, write_adapt_cv_prompt, get_offer_keys, split_duplicates, write_duplicates
+from sheets_output import write_jobs_to_sheets, get_sheets_service, get_or_create_spreadsheet, COLUMNS, TAB_NAME, job_to_row, job_to_p1_updates, job_to_p2_updates, _col_letter, _linkedin_id, get_sheets_job_state, write_adapt_cv_prompt, get_offer_keys, split_duplicates, write_duplicates, is_linkedin_offer
 
 SPREADSHEET_ID = os.environ.get("GOOGLE_SPREADSHEET_ID", "")
 
@@ -278,6 +279,7 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
     get_email_date   = col("Date offre")
     get_offer_status = col("Statut offre")
     get_status_date  = col("Date statut offre")
+    get_description  = col("Description offre")
 
     already_gone = 0
     to_rescore = []
@@ -329,7 +331,9 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
             "email_date": get_email_date(row),
             "offer_status": status,
             "offer_status_date": get_status_date(row),
-            "description": "",
+            # Offre d'un email de cabinet : la description vient de l'email (déjà dans le
+            # Sheets) ; une offre LinkedIn la reprend du cache API ou de RapidAPI.
+            "description": "" if is_linkedin_offer(url) else get_description(row),
             "source": "sheets_rescore",
             "collected_at": "",
         })
@@ -353,10 +357,16 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
         # Une offre vue ouverte il y a moins de 24 h n'est pas revérifiée (ni en
         # --check-offer-open ni en --rescore-p2) : seules les offres jamais vérifiées,
         # restées inconnues ou vérifiées il y a plus de 24 h repassent par LinkedIn.
+        # Les offres reçues par email d'un cabinet n'ont pas de page LinkedIn : jamais vérifiées.
         to_check = [j for j in to_rescore
-                    if not (j["offer_status"] == OFFER_STATUS_OPEN and offer_check_is_fresh(j["offer_status_date"]))]
-        if len(to_check) < len(to_rescore):
-            print(f"[Rescore P2] {len(to_rescore) - len(to_check)} offre(s) vérifiée(s) ouverte(s) il y a moins de 24 h — pas revérifiée(s)")
+                    if is_linkedin_offer(j["url"])
+                    and not (j["offer_status"] == OFFER_STATUS_OPEN and offer_check_is_fresh(j["offer_status_date"]))]
+        n_email = sum(1 for j in to_rescore if not is_linkedin_offer(j["url"]))
+        n_fresh = len(to_rescore) - len(to_check) - n_email
+        if n_fresh:
+            print(f"[Rescore P2] {n_fresh} offre(s) vérifiée(s) ouverte(s) il y a moins de 24 h — pas revérifiée(s)")
+        if n_email:
+            print(f"[Rescore P2] {n_email} offre(s) reçue(s) par email d'un cabinet — pas de vérification LinkedIn")
         statuses, reasons = {}, {}
         if to_check:
             print(f"\n[Rescore P2] Vérification sur LinkedIn ({len(to_check)} offres, gratuit, ~1 s/offre)...")
@@ -403,8 +413,9 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
     from job_api import get_api_cache
     from scorer import MODEL_P2
     cache = get_api_cache(service, sid)
+    from_email = [j for j in to_rescore if not is_linkedin_offer(j["url"])]
     cached = sum(1 for j in to_rescore if j["url"] in cache)
-    need_credit = len(to_rescore) - cached
+    need_credit = len(to_rescore) - cached - len(from_email)
     credits_used = need_credit if enrich_limit is None else min(need_credit, enrich_limit)
     print(f"\n[Rescore P2] Décompte :")
     print(f"  {len(to_rescore)} offre(s) à scorer en P2 ({MODEL_P2})")
@@ -413,22 +424,27 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
         print(f"  dont {verified} vérifiée(s) ouverte(s), {len(to_rescore) - verified} jamais vérifiée(s) sur LinkedIn"
               f" (--check-offer-open pour écarter les fermées)")
     print(f"  {cached} déjà dans le cache API (0 crédit)")
+    if from_email:
+        print(f"  {len(from_email)} reçue(s) par email d'un cabinet, description déjà connue (0 crédit)")
     print(f"  {need_credit} à enrichir via RapidAPI → {credits_used} crédit(s) utilisé(s)"
           + (f" (plafonné par --enrich-limit {enrich_limit})" if enrich_limit is not None and need_credit > enrich_limit else ""))
-    print(f"  Coût Claude estimé : ~{0.04 * (cached + credits_used):.2f} $ (~0,04 $ par offre)")
+    print(f"  Coût Claude estimé : ~{0.04 * (cached + credits_used + len(from_email)):.2f} $ (~0,04 $ par offre)")
     print(f"  Crédits restants ce mois-ci : python main.py --api-quota")
     if mode != "run":
         print(f"\n[Rescore P2] Aucune offre enrichie ni scorée. Pour lancer : même commande avec --rescore-p2 à la place de --{'count-only' if mode == 'count' else 'check-offer-open'}")
         return
 
     # Enrichissement
-    print(f"\n[Rescore P2] Enrichissement ({len(to_rescore)} offres)...")
-    to_rescore = enrich_jobs_with_api(
-        to_rescore,
-        max_jobs=enrich_limit,
-        sheets_service=service,
-        spreadsheet_id=sid,
-    )
+    linkedin_jobs = [j for j in to_rescore if is_linkedin_offer(j["url"])]
+    if linkedin_jobs:
+        print(f"\n[Rescore P2] Enrichissement ({len(linkedin_jobs)} offres)...")
+        linkedin_jobs = enrich_jobs_with_api(
+            linkedin_jobs,
+            max_jobs=enrich_limit,
+            sheets_service=service,
+            spreadsheet_id=sid,
+        )
+    to_rescore = linkedin_jobs + from_email
 
     has_desc = [j for j in to_rescore if len(j.get("description", "")) > 150]
     no_desc  = [j for j in to_rescore if len(j.get("description", "")) <= 150]
@@ -743,6 +759,8 @@ def main():
     parser.add_argument("--test-one", type=str, default="", metavar="URL",
                         help="Teste le pipeline complet sur une seule URL LinkedIn")
     parser.add_argument("--no-enrich", action="store_true", help="Désactive l'enrichissement via API")
+    parser.add_argument("--no-agency-emails", action="store_true",
+                        help="Ne lit que les alertes LinkedIn, pas les emails des cabinets (agency_emails.py)")
     parser.add_argument("--enrich-limit", type=int, default=None, metavar="N",
                         help="Limite le nombre d'appels API réels (ex: --enrich-limit 1 pour tester)")
     parser.add_argument("--no-sheets", action="store_true", help="N'écrit pas dans Google Sheets")
@@ -858,6 +876,20 @@ def main():
         )
         return
 
+    # --- Chargement de l'état du Sheets (avant la collecte : un email de cabinet
+    # déjà traité ne repasse pas par l'extraction Claude) ---
+    existing_ids: set = set()
+    p2_done_ids: set = set()
+    offer_keys: dict = {}
+    if not args.no_sheets and not args.test and not args.test_one:
+        try:
+            _svc_pre = get_sheets_service()
+            _sid_pre = get_or_create_spreadsheet(_svc_pre, SPREADSHEET_ID)
+            existing_ids, p2_done_ids = get_sheets_job_state(_svc_pre, _sid_pre)
+            offer_keys = get_offer_keys(_svc_pre, _sid_pre)
+        except Exception as e:
+            print(f"[Sheets] Impossible de charger l'état existant : {e}")
+
     # --- ÉTAPE 1 : Collecte ---
     if args.test_one:
         # Mode test sur une seule URL : injecte une offre factice avec l'URL fournie
@@ -884,26 +916,20 @@ def main():
             skip_days=args.from_day,
         )]
 
+        if not args.no_agency_emails:
+            raw_jobs += [j.to_dict() for j in collect_jobs_from_agency_emails(
+                days_back=end_day,
+                skip_days=args.from_day,
+                known_ids=existing_ids,
+            )]
+
     if not raw_jobs:
         print("Aucune offre collectée.")
         return
     print(f"     → {len(raw_jobs)} offre(s) collectée(s)")
-
-    # --- Chargement de l'état du Sheets (avant tout scoring) ---
-    existing_ids: set = set()
-    p2_done_ids: set = set()
-    offer_keys: dict = {}
-    if not args.no_sheets and not args.test and not args.test_one:
-        try:
-            _svc_pre = get_sheets_service()
-            _sid_pre = get_or_create_spreadsheet(_svc_pre, SPREADSHEET_ID)
-            existing_ids, p2_done_ids = get_sheets_job_state(_svc_pre, _sid_pre)
-            offer_keys = get_offer_keys(_svc_pre, _sid_pre)
-            already_known = sum(1 for j in raw_jobs if _linkedin_id(j.get("url", "")) in existing_ids)
-            if already_known:
-                print(f"     → {already_known} offre(s) déjà dans le Sheets (skip P1+P2)")
-        except Exception as e:
-            print(f"[Sheets] Impossible de charger l'état existant : {e}")
+    already_known = sum(1 for j in raw_jobs if _linkedin_id(j.get("url", "")) in existing_ids)
+    if already_known:
+        print(f"     → {already_known} offre(s) déjà dans le Sheets (skip P1+P2)")
 
     # Filtre P1 : exclut les offres déjà dans le Sheets (par ID LinkedIn)
     new_jobs = [j for j in raw_jobs if _linkedin_id(j.get("url", "")) not in existing_ids]
@@ -959,6 +985,13 @@ def main():
         d["date_scoring_p1"] = p1_date
         to_enrich_dicts.append(d)
 
+    # Offres reçues par email d'un cabinet : la description est dans l'email,
+    # rien à demander à RapidAPI (qui ne connaît que les offres LinkedIn).
+    from_email = [d for d in to_enrich_dicts if not is_linkedin_offer(d.get("url", ""))]
+    to_enrich_dicts = [d for d in to_enrich_dicts if is_linkedin_offer(d.get("url", ""))]
+    if from_email:
+        print(f"     → {len(from_email)} offre(s) de cabinet : description déjà dans l'email, sans enrichissement")
+
     if not args.no_enrich and os.environ.get("RAPIDAPI_KEY") and to_enrich_dicts:
         enrich_limit = args.enrich_limit
         if args.test or args.test_one:
@@ -992,6 +1025,8 @@ def main():
     else:
         if not args.no_enrich and to_enrich_dicts:
             print(f"\n[3/4] Enrichissement ignoré (RAPIDAPI_KEY non défini)")
+
+    to_enrich_dicts += from_email
 
     # --- ÉTAPE 2c : Scoring passe 2 (avec description si disponible) ---
     # Skip les offres dont P2 est déjà faite dans le Sheets (ne devrait pas arriver
