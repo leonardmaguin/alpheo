@@ -103,6 +103,10 @@ python main.py --rescore-p2 --rescore-min-score 7
 # Rescorer même les lignes qui ont déjà une P2 (après correction du prompt)
 python main.py --rescore-p2 --rescore-force --enrich-limit 0
 
+# Après un changement de profil : rescorer les offres sans P2 ou dont la P2 date d'avant le changement
+# (implique --rescore-force ; les P2 plus récentes sont gardées — col H, Date P2)
+python main.py --rescore-p2 --rescore-p2-before 2026-12-12 --enrich-limit 0
+
 # Rescorer uniquement une offre par son ID LinkedIn (col B du Sheets)
 python main.py --rescore-id 4379033220
 
@@ -118,7 +122,7 @@ python main.py --check-offer-open --rescore-min-score 5
 
 **Quand l'utiliser :** après des erreurs 429 Claude en P2, après correction du prompt P2, ou pour scorer des offres ajoutées sans P2.
 
-- Lit les lignes du Sheets avec Score P1 >= min_score **et Date P2 vide** (sauf avec `--rescore-force`), et Date offre >= `--rescore-from-date` si fourni
+- Lit les lignes du Sheets avec Score P1 >= min_score **et Date P2 vide** (sauf avec `--rescore-force` ; avec `--rescore-p2-before D` : Date P2 vide ou antérieure à D), et Date offre >= `--rescore-from-date` si fourni
 - Ignore les offres **plus en ligne** : page publique LinkedIn (`check_linkedin_status()` dans `job_api.py`, gratuite, 0 crédit) — 404 = supprimée, classe `closed-job` = fermée. Statut inconnu (LinkedIn ne répond pas) → offre conservée. Chaque résultat est écrit dans les colonnes AS-AU (`Ouverte` / `Fermée` / `Supprimée`) : une offre fermée ou supprimée n'est plus revérifiée ni rescorée, une offre vue ouverte depuis moins de `OFFER_RECHECK_HOURS` (24 h) n'est pas revérifiée. `--no-online-check` pour sauter la vérification
 - Affiche un décompte (offres en cache = 0 crédit, offres à enrichir = 1 crédit chacune, coût Claude estimé). `--count-only` s'arrête là sans vérifier LinkedIn ; `--check-offer-open` vérifie et écrit le statut puis s'arrête (`run_rescore_p2(mode="count" | "check" | "run")`)
 - Enrichit via RapidAPI (ou cache), puis lance P2

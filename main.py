@@ -234,11 +234,13 @@ def run_rescore_p1():
 
 
 def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False, only_id: str = "",
-                   from_date: str = "", check_online: bool = True, mode: str = "run"):
+                   from_date: str = "", p2_before: str = "", check_online: bool = True, mode: str = "run"):
     """
     Récupère depuis le Sheets les lignes éligibles, les enrichit et les rescore en P2.
     only_id      : si fourni, cible uniquement la ligne avec cet ID LinkedIn (implique force=True).
     from_date    : AAAA-MM-JJ — ignore les offres dont la Date offre est antérieure.
+    p2_before    : AAAA-MM-JJ — avec force, ne rescore que les offres sans P2 ou dont la Date P2
+                   est antérieure (les P2 plus récentes ont déjà le profil actuel).
     check_online : vérifie sur LinkedIn (gratuit) que l'offre est encore ouverte.
     mode :
       "count" : décompte instantané depuis le Sheets, sans vérification LinkedIn ni écriture
@@ -293,6 +295,9 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
                 continue
             if date_p2 and not force:
                 continue
+            # Date P2 au format 'AAAA-MM-JJ HH:MM' : la comparaison de chaînes suffit
+            if date_p2 and p2_before and date_p2[:10] >= p2_before:
+                continue
             try:
                 score_p1 = int(score_p1_raw)
             except ValueError:
@@ -331,6 +336,8 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
 
     if from_date and not only_id:
         print(f"[Rescore P2] Filtre : Date offre >= {from_date}")
+    if p2_before and not only_id:
+        print(f"[Rescore P2] Filtre : sans P2 ou Date P2 < {p2_before}")
     if already_gone:
         print(f"[Rescore P2] {already_gone} offre(s) déjà marquée(s) fermée(s)/supprimée(s) (col. Statut offre) — ignorées")
     if not to_rescore:
@@ -750,6 +757,9 @@ def main():
                         help="Rescore uniquement l'offre avec cet ID LinkedIn (implique --rescore-force)")
     parser.add_argument("--rescore-from-date", type=str, default="", metavar="AAAA-MM-JJ",
                         help="--rescore-p2 : ignore les offres dont la Date offre est antérieure")
+    parser.add_argument("--rescore-p2-before", type=str, default="", metavar="AAAA-MM-JJ",
+                        help="--rescore-p2 : rescore les offres sans P2 ou dont la Date P2 est antérieure "
+                             "(implique --rescore-force ; les P2 plus récentes sont gardées)")
     parser.add_argument("--no-online-check", action="store_true",
                         help="--rescore-p2 : ne vérifie pas sur LinkedIn si l'offre est encore en ligne")
     parser.add_argument("--count-only", action="store_true",
@@ -828,18 +838,21 @@ def main():
         return
 
     if args.rescore_p2 or args.rescore_id or args.count_only or args.check_offer_open:
-        if args.rescore_from_date:
-            try:
-                datetime.strptime(args.rescore_from_date, "%Y-%m-%d")
-            except ValueError:
-                print(f"\n--rescore-from-date attend une date AAAA-MM-JJ (reçu : {args.rescore_from_date})")
-                return
+        for flag, value in (("--rescore-from-date", args.rescore_from_date),
+                            ("--rescore-p2-before", args.rescore_p2_before)):
+            if value:
+                try:
+                    datetime.strptime(value, "%Y-%m-%d")
+                except ValueError:
+                    print(f"\n{flag} attend une date AAAA-MM-JJ (reçu : {value})")
+                    return
         run_rescore_p2(
             min_score=args.rescore_min_score,
             enrich_limit=args.enrich_limit,
-            force=args.rescore_force or bool(args.rescore_id),
+            force=args.rescore_force or bool(args.rescore_id) or bool(args.rescore_p2_before),
             only_id=args.rescore_id,
             from_date=args.rescore_from_date,
+            p2_before=args.rescore_p2_before,
             check_online=not args.no_online_check,
             mode="count" if args.count_only else "check" if args.check_offer_open else "run",
         )
