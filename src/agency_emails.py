@@ -34,6 +34,7 @@ from gmail_collector import (
 )
 from scorer import _call_json, MODEL_P1, explain_api_error, FATAL_API_ERRORS
 from timeutil import to_local_date
+from sheets_output import SHORT_DESC_MARK
 
 # Domaine de l'expéditeur → nom du cabinet (colonne Source). Ajouter une ligne suffit.
 # Un sous-domaine compte (newsletter.movemeon.com, sarbacane.bluebirds.partners…).
@@ -46,6 +47,9 @@ AGENCY_SENDERS = {
 
 MOVEMEON_JOB_RE = re.compile(r"portal\.movemeon\.com/jobs/(\d+)\?code=([A-Za-z0-9_-]+)")
 MOVEMEON_API = "https://prod-api.movemeon.com/job-listings/public/{id}"
+
+# En dessous (texte propre à l'offre, hors en-tête), la description est marquée courte : P1 seule
+MIN_FULL_DESCRIPTION = 400
 
 # Au-delà, le texte est tronqué avant l'extraction (signature et historique en fin d'email)
 MAX_EMAIL_CHARS = 15000
@@ -176,7 +180,9 @@ def _description(offer: dict, agency: str, sender: str) -> str:
         header.append(f"Rémunération : {offer['rate']}")
     if offer.get("location"):
         header.append(f"Lieu : {offer['location']}")
-    return "\n".join(header) + "\n\n" + offer.get("description", "").strip()
+    body = offer.get("description", "").strip()
+    mark = [SHORT_DESC_MARK] if len(body) < MIN_FULL_DESCRIPTION else []
+    return "\n".join(mark + header) + "\n\n" + body
 
 
 def _movemeon_salary(job: dict) -> str:

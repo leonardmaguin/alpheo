@@ -363,6 +363,15 @@ def _linkedin_id(url: str) -> str:
 # Go P2? d'une offre écrite sans scoring (hors fenêtre --score-days)
 ARCHIVE_MARK = "ARCHIVE"
 
+# Première ligne de la description d'une offre de cabinet résumée en une ou deux lignes
+# (récap Movemeon, alerte au lien expiré) : trop peu pour la P2, l'offre reste en P1.
+SHORT_DESC_MARK = "[Description courte : offre résumée dans l'email, pas de P2]"
+
+
+def has_full_description(description: str) -> bool:
+    """Description assez riche pour la P2."""
+    return len(description or "") > 150 and not (description or "").startswith(SHORT_DESC_MARK)
+
 
 def is_linkedin_offer(url: str) -> bool:
     """Offre LinkedIn (enrichissable via RapidAPI, vérifiable en ligne) ou non (email de cabinet)."""

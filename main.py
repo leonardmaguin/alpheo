@@ -32,7 +32,7 @@ from gmail_collector import collect_jobs_from_gmail
 from agency_emails import collect_jobs_from_agency_emails
 from scorer import score_all_jobs, PRE_ENRICHMENT_THRESHOLD, ENRICHMENT_THRESHOLD
 from job_api import enrich_jobs_with_api
-from sheets_output import write_jobs_to_sheets, get_sheets_service, get_or_create_spreadsheet, COLUMNS, TAB_NAME, job_to_row, job_to_p1_updates, job_to_p2_updates, _col_letter, _linkedin_id, get_sheets_job_state, write_adapt_cv_prompt, get_offer_keys, split_duplicates, write_duplicates, is_linkedin_offer
+from sheets_output import write_jobs_to_sheets, get_sheets_service, get_or_create_spreadsheet, COLUMNS, TAB_NAME, job_to_row, job_to_p1_updates, job_to_p2_updates, _col_letter, _linkedin_id, get_sheets_job_state, write_adapt_cv_prompt, get_offer_keys, split_duplicates, write_duplicates, is_linkedin_offer, has_full_description
 
 SPREADSHEET_ID = os.environ.get("GOOGLE_SPREADSHEET_ID", "")
 
@@ -320,6 +320,9 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
             if status and status != OFFER_STATUS_OPEN:
                 already_gone += 1
                 continue
+        # Offre de cabinet résumée en une ligne : rien de plus à donner à la P2
+        if not is_linkedin_offer(url) and not has_full_description(get_description(row)):
+            continue
         try:
             score_p1 = int(score_p1_raw) if score_p1_raw else 0
         except ValueError:
@@ -451,8 +454,8 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
         )
     to_rescore = linkedin_jobs + from_email
 
-    has_desc = [j for j in to_rescore if len(j.get("description", "")) > 150]
-    no_desc  = [j for j in to_rescore if len(j.get("description", "")) <= 150]
+    has_desc = [j for j in to_rescore if has_full_description(j.get("description", ""))]
+    no_desc  = [j for j in to_rescore if not has_full_description(j.get("description", ""))]
     if no_desc:
         print(f"[Rescore P2] {len(no_desc)} offre(s) sans description (pas d'appel P2) :")
         for j in no_desc:
@@ -674,7 +677,7 @@ def run_adapt_cv(linkedin_id: str):
         print(f"[Adapt CV] Attention : CV de base introuvable ({base_cv})")
 
     # Lecture du profile_memo.md
-    memo_path = Path(__file__).parent / "profile_memo.md"
+    memo_path = Path(__file__).parent / "cv" / "profile_memo.md"
     profile_memo = memo_path.read_text(encoding="utf-8") if memo_path.exists() else ""
 
     # Composition du prompt
@@ -1058,10 +1061,10 @@ def main():
     # Skip les offres dont P2 est déjà faite dans le Sheets (ne devrait pas arriver
     # puisqu'on filtre P1, mais sécurise en cas de run partiel précédent)
     has_description = [j for j in to_enrich_dicts
-                       if len(j.get("description", "")) > 150
+                       if has_full_description(j.get("description", ""))
                        and _linkedin_id(j.get("url", "")) not in p2_done_ids]
     no_description  = [j for j in to_enrich_dicts
-                       if len(j.get("description", "")) <= 150
+                       if not has_full_description(j.get("description", ""))
                        or _linkedin_id(j.get("url", "")) in p2_done_ids]
 
     final_scored = []

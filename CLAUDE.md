@@ -14,10 +14,11 @@ Alpheo/
 ├── credentials.json           # OAuth Google (ne pas committer)
 ├── token.json                 # Token OAuth généré automatiquement (ne pas committer)
 ├── logs/                      # Un fichier .log par exécution (gitignored) — cf. src/run_log.py
-├── cv/                        # CV (gitignorés : *.docx, *.pdf)
+├── cv/                        # CV (gitignorés : *.docx, *.pdf) + profile_memo.md (gitignoré)
 │   ├── base/                  # CV de base : Business Systems (défaut) et General Manager (postes de direction)
 │   └── generated/             # Un dossier par candidature : AAAA-MM-JJ Entreprise/CV - Leonard Maguin.pdf (+ .docx)
 ├── calls/                     # Enregistrements d'appels et transcriptions (gitignored)
+├── backups/                   # Sauvegardes datées AAAA-MM-JJ/ (gitignoré)
 ├── tools/
 │   └── transcribe.py          # Transcription locale d'un appel (faster-whisper) → calls/xxx.txt
 └── src/
@@ -30,6 +31,8 @@ Alpheo/
     ├── claude_usage.py        # Dépense API Claude par modèle (--claude-usage), Admin API en HTTP direct
     └── _fantastic_jobs_api.py # Archive Fantastic.Jobs (quota épuisé, gardé pour référence)
 ```
+
+**Fichiers personnels sur Google Drive (depuis 2026-12-24)** : `cv/`, `backups/` et `calls/` sont des jonctions Windows vers `H:\Mon Drive\Alpheo\` (Drive du compte Gmail personnel, jamais le Drive Alphalyr `G:`). Drive les sauvegarde ; le code y accède par les chemins habituels. Sur un nouveau PC : `cmd /c mklink /J cv "H:\Mon Drive\Alpheo\cv"` (idem backups, calls). `.env`, `credentials.json`, `token.json` restent hors Drive.
 
 ## Flux de données
 
@@ -272,7 +275,7 @@ Le candidat cible les rôles où il construit lui-même des outils/produits inte
 
 **Élargissement (depuis 2026-11-25) : Business Systems / IT & Ops.** Même priorité que Product Builder : porter la stack ERP/CRM/SaaS/données d'une PME ou scale-up (≤300 pers.), y compris non tech (retail, e-commerce, marketplace), et y intégrer l'IA en restant hands-on.
 
-**Recentrage (depuis 2026-12-10) : sortie des postes d'ingénieur.** Product / Forward Deployed / AI / Solutions Engineer, PM en grosse équipe produit et Chief of Staff / BizOps sans build passent en rôles faibles (le candidat y est en concurrence avec des développeurs ou des PM de carrière). Freelance / mission longue accepté au même titre qu'un CDI. Entreprises de 300 à 1000 pers. acceptées (ex. Alan). Sauvegardes datées (profil, CV, profile_memo, LinkedIn) : `backups/AAAA-MM-JJ/` (gitignoré).
+**Recentrage (depuis 2026-12-10) : sortie des postes d'ingénieur.** Product / Forward Deployed / AI / Solutions Engineer, PM en grosse équipe produit et Chief of Staff / BizOps sans build passent en rôles faibles (le candidat y est en concurrence avec des développeurs ou des PM de carrière). Freelance / mission longue accepté au même titre qu'un CDI. Entreprises de 300 à 1000 pers. acceptées (ex. Alan). Sauvegardes datées (profil, CV, profile_memo, LinkedIn, Malt) : `backups/AAAA-MM-JJ/` (gitignoré).
 
 - **Rôles forts** : Product Builder, AI Product Builder, Ops & Product Builder, Internal Tools Lead, AI Automation / Business Automation, AI Ops, Head of Business Systems / Business Technology, Business Systems / Business Applications Lead, ERP / CRM Lead, Systems & Automation Lead, AI Transformation / AI Enablement Lead, Head of IT & Operations / Head of Digital & IT **en PME/scale-up (≤1000 pers., idéalement retail / e-commerce / distribution 50-300 pers.)**
 - **Rôles acceptables** : BizOps / Business Operations / Strategic Operations (si automation + IA + tooling), Product Ops, Data & AI Lead, Analytics Engineer, IT PM / Digital Transformation, Head of Ops/Product **en petite structure (<100 pers.)**, CIO / DSI **en PME (<300 pers.)**
@@ -303,6 +306,7 @@ Emails écrits à la main par des recruteurs (freelance surtout), HTML libre : 0
 - Expéditeurs : `AGENCY_SENDERS` en tête de `agency_emails.py` (domaine → nom du cabinet, sous-domaines inclus) — Vivid Resourcing, G2 Recruitment, BlueBirds (newsletter hebdo « Opportunités », plusieurs missions par email), Movemeon. Ajouter une ligne pour un nouveau cabinet
 - **Alertes Movemeon** (`jobalerts@movemeon.com`, 1 poste par email, 2 lignes de texte) : le lien « View Role » `portal.movemeon.com/jobs/<id>?code=…` ouvre l'API publique `prod-api.movemeon.com/job-listings/public/<id>?code=…` → offre complète (description, salaire/TJM, contrat, lieu), sans Claude. ID `movemeon-<id>`, URL = ce lien. Le code **expire après quelques jours** (403 « Invalid or expired access code ») : une alerte ancienne retombe sur l'extraction Claude de l'email (description courte → P1 seule)
 - **Récap hebdo Movemeon** (newsletter.movemeon.com) : liens vers `/dashboard/candidate/jobs/<id>`, réservés aux connectés (API 401) → offres extraites de l'email (entreprise | titre | salaire | lieu), P1 seule
+- **Description courte** (texte propre à l'offre < 400 car., `MIN_FULL_DESCRIPTION` : récap Movemeon, alerte au lien expiré) : la description commence par `SHORT_DESC_MARK` et l'offre reste en P1 — `has_full_description()` l'écarte de la P2 au scan comme au `--rescore-p2`
 - Claude indisponible (limite de dépense, clé invalide) : l'extraction s'arrête au premier refus, les emails non lus seront repris au scan suivant
 - Claude Haiku (`MODEL_P1`, effort low, sortie structurée) extrait titre, client (ou description anonyme entre parenthèses), lieu, contrat, rémunération et recopie la description fidèlement. Relance générique sans poste précis → aucune offre
 - **ID (col B)** : `mail-<id message Gmail>`, `-2`, `-3`… pour les offres suivantes du même email. Dérivé de l'URL (col S, lien direct vers l'email : `https://mail.google.com/mail/?authuser=…[&offer=N]#all/<id>`) par `_linkedin_id()` → dédoublonnage, `--rescore-id`, `--answer-questions` et `--adapt-cv` marchent avec cet ID
