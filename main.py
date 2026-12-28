@@ -1153,12 +1153,20 @@ def _print_run_summary(jobs: list[dict]) -> None:
     print(f"EN ATTENTE DE P2 — score P1 seul, sur le titre ({len(p2_pending)} offre(s))")
     print("-" * 60)
     if p2_pending:
+        # Hors LinkedIn sans description complète : --rescore-p2 ne les reprendra pas
+        p1_only = lambda j: (not is_linkedin_offer(j.get("url", ""))
+                             and not has_full_description(j.get("description", "")))
         for j in p2_pending:
             score = j.get("score_p1", j.get("score_total", 0))
-            note = "  [P2 en erreur]" if j.get("p2_failed") else ""
+            note = ("  [P2 en erreur]" if j.get("p2_failed")
+                    else "  [description courte : P1 seule]" if p1_only(j) else "")
             print(f"  P1 {score}/10 — {j.get('title')} @ {j.get('company')}{note}")
             print(f"           {j.get('url', '')}")
-        print("\n  → python main.py --rescore-p2")
+        n_short = sum(1 for j in p2_pending if p1_only(j))
+        if n_short < len(p2_pending):
+            print("\n  → python main.py --rescore-p2")
+        if n_short:
+            print(f"  ({n_short} offre(s) sans description complète : ouvrir le lien, la P2 ne peut pas les noter)")
     else:
         print("  Aucune.")
     print("=" * 60)
