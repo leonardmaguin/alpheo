@@ -25,6 +25,7 @@ Alpheo/
 └── src/
     ├── gmail_collector.py     # Lecture des alertes LinkedIn depuis Gmail
     ├── agency_emails.py       # Offres des emails de cabinets (AGENCY_SENDERS), extraites par Claude Haiku
+    ├── veille_sheet.py        # Offres de l'onglet « Veille emploi hebdomadaire » (tâche planifiée Claude, web hors LinkedIn)
     ├── scorer.py              # Scoring deux passes via Claude API (Haiku)
     ├── job_api.py             # Enrichissement RapidAPI (Jobs API by Patrick) + cache Sheets
     ├── sheets_output.py       # Export Google Sheets
@@ -40,6 +41,7 @@ Alpheo/
 ```
 Gmail (alertes LinkedIn) → parse texte brut → JobOffer[]
 Gmail (emails de cabinets) → extraction Claude Haiku → JobOffer[] (description incluse)
+Onglet « Veille emploi hebdomadaire » (tâche planifiée Claude) → JobOffer[] (description incluse)
   → Filtre : exclut les offres déjà dans le Sheets (par ID LinkedIn, onglets Offres + Doublons)
   → Filtre : republications (même titre + entreprise, autre ID) → onglet Doublons, non scorées
   → Passe 1 (P1) : scoring batch Claude (1 appel pour toutes les offres) → score P1
@@ -80,7 +82,10 @@ python main.py --output-json results.json
 # Alertes LinkedIn uniquement, sans les emails des cabinets
 python main.py --no-agency-emails
 
-# Emails des cabinets uniquement (LinkedIn déjà scanné)
+# Sans l'onglet de veille web (lu par défaut à chaque scan)
+python main.py --no-veille
+
+# Emails des cabinets uniquement (LinkedIn déjà scanné, veille non lue)
 python main.py --only-agency-emails
 
 # Rattrapage 6 mois : toutes les offres vont dans le Sheets, seules celles des 30 derniers jours sont scorées
@@ -316,6 +321,14 @@ Emails écrits à la main par des recruteurs (freelance surtout), HTML libre : 0
 - Pas d'enrichissement RapidAPI ni de vérification LinkedIn (`is_linkedin_offer()`) : la description est dans l'email ; `--rescore-p2` la relit dans la col AH
 - Un email dont une offre est déjà dans le Sheets n'est pas relu (0 appel Claude) ; un email sans offre est relu à chaque scan qui le couvre (~0,001 $)
 - Passe ensuite en P1 puis P2 comme une offre LinkedIn (même seuil)
+
+### Veille web de la tâche planifiée Claude (`veille_sheet.py`)
+Une tâche planifiée Claude (hebdomadaire, hors de ce repo) cherche des offres sur le web hors LinkedIn (Jobat, StepStone, Free-Work, Welcome to the Jungle…) et les ajoute dans l'onglet **« Veille emploi hebdomadaire »** du Sheets. Elle ne note pas : elle ramène des offres plausibles avec leur description complète.
+- Colonnes lues par leur nom d'en-tête : Semaine du, Date de publication, Poste, Entreprise, Lieu, Contrat, Pourquoi ça colle, Lien, Statut, Salaire affiché, Source, Description. L'onglet n'est jamais modifié par le script
+- Lu en entier à chaque scan (pas de fenêtre de dates) ; les offres déjà dans Offres ou Doublons sont écartées par le filtre habituel. `--no-veille` pour ne pas le lire
+- **ID (col B)** : `web-<empreinte de l'URL>` (`web_offer_id()` dans `sheets_output.py`, URL normalisée : hôte sans www, sans fragment ni `utm_*`) — c'est aussi l'ID de repli de `_linkedin_id()` pour toute URL http non reconnue
+- Description < 400 car. (lignes antérieures à la colonne Description) : marquée `SHORT_DESC_MARK`, P1 seule. Sinon P1 puis P2 comme une offre de cabinet
+- Source (col AI) : `Veille Claude (<site>)`. Pas d'enrichissement RapidAPI ni de vérification LinkedIn
 
 ### Dédoublonnage
 Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variations de paramètres de tracking. Complété par la détection des republications (titre + entreprise) décrite dans l'onglet « Doublons ».

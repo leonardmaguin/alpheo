@@ -383,7 +383,22 @@ def _linkedin_id(url: str) -> str:
     if m:
         n = _re.search(r"[?&]offer=(\d+)", url)
         return f"mail-{m.group(1)}" + (f"-{n.group(1)}" if n else "")
+    if _re.match(r"https?://", url or ""):
+        return web_offer_id(url)
     return ""
+
+
+def web_offer_id(url: str) -> str:
+    """ID d'une offre trouvée sur un autre site (veille_sheet.py) : web-<empreinte de l'URL>.
+    L'URL est normalisée (hôte en minuscules, sans www, sans fragment ni paramètres utm_*)
+    pour qu'une même offre garde le même ID."""
+    import hashlib
+    from urllib.parse import urlsplit, parse_qsl, urlencode
+    parts = urlsplit(url.strip())
+    host = parts.netloc.lower().removeprefix("www.")
+    query = urlencode([(k, v) for k, v in parse_qsl(parts.query) if not k.lower().startswith("utm_")])
+    norm = f"{host}{parts.path.rstrip('/')}" + (f"?{query}" if query else "")
+    return "web-" + hashlib.sha1(norm.encode()).hexdigest()[:12]
 
 
 # Go P2? d'une offre écrite sans scoring (hors fenêtre --score-days)

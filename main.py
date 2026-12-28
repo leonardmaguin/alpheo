@@ -30,6 +30,7 @@ from timeutil import now_stamp
 from run_log import start_run_log
 from gmail_collector import collect_jobs_from_gmail
 from agency_emails import collect_jobs_from_agency_emails
+from veille_sheet import collect_jobs_from_veille, VEILLE_TAB
 from scorer import score_all_jobs, PRE_ENRICHMENT_THRESHOLD, ENRICHMENT_THRESHOLD
 from job_api import enrich_jobs_with_api
 from sheets_output import write_jobs_to_sheets, get_sheets_service, get_or_create_spreadsheet, COLUMNS, TAB_NAME, job_to_row, job_to_p1_updates, job_to_p2_updates, _col_letter, _linkedin_id, get_sheets_job_state, write_adapt_cv_prompt, get_offer_keys, split_duplicates, write_duplicates, is_linkedin_offer, has_full_description
@@ -771,6 +772,8 @@ def main():
                         help="Ne lit que les alertes LinkedIn, pas les emails des cabinets (agency_emails.py)")
     parser.add_argument("--only-agency-emails", action="store_true",
                         help="Ne lit que les emails des cabinets, pas les alertes LinkedIn")
+    parser.add_argument("--no-veille", action="store_true",
+                        help=f"Ne lit pas l'onglet « {VEILLE_TAB} » (offres trouvées sur le web par la tâche planifiée Claude)")
     parser.add_argument("--score-days", type=int, default=None, metavar="N",
                         help="Score seulement les offres des N derniers jours (Date offre) ; les plus anciennes "
                              "sont écrites dans le Sheets sans scoring (Go P2? = ARCHIVE), pour l'analyse")
@@ -940,6 +943,11 @@ def main():
                 known_ids=existing_ids,
             )]
 
+        # Veille web de la tâche planifiée Claude (onglet du Sheets) : lue en entier, les
+        # offres déjà connues sont écartées par le filtre ci-dessous. Pas de fenêtre de dates.
+        if not args.no_veille and not args.only_agency_emails and not args.no_sheets:
+            raw_jobs += [j.to_dict() for j in collect_jobs_from_veille(SPREADSHEET_ID)]
+
     if not raw_jobs:
         print("Aucune offre collectée.")
         return
@@ -1019,7 +1027,7 @@ def main():
     from_email = [d for d in to_enrich_dicts if not is_linkedin_offer(d.get("url", ""))]
     to_enrich_dicts = [d for d in to_enrich_dicts if is_linkedin_offer(d.get("url", ""))]
     if from_email:
-        print(f"     → {len(from_email)} offre(s) de cabinet : description déjà dans l'email, sans enrichissement")
+        print(f"     → {len(from_email)} offre(s) hors LinkedIn (cabinet, veille) : description déjà connue, sans enrichissement")
 
     if not args.no_enrich and os.environ.get("RAPIDAPI_KEY") and to_enrich_dicts:
         enrich_limit = args.enrich_limit
