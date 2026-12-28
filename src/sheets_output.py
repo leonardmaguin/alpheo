@@ -195,7 +195,7 @@ def get_sheets_job_state(service, spreadsheet_id: str) -> tuple[set, set]:
 
     result = service.spreadsheets().values().get(
         spreadsheetId=spreadsheet_id,
-        range=f"{TAB_NAME}!A2:{last_col}10000"
+        range=f"{TAB_NAME}!A2:{last_col}"
     ).execute()
 
     rows = result.get("values", [])
@@ -260,7 +260,7 @@ def get_offer_keys(service, spreadsheet_id: str) -> dict:
     id_idx, t_idx, c_idx = (COLUMNS.index(c) for c in ("ID LinkedIn", "Titre", "Entreprise"))
     last_col = _col_letter(max(id_idx, t_idx, c_idx))
     rows = service.spreadsheets().values().get(
-        spreadsheetId=spreadsheet_id, range=f"{TAB_NAME}!A2:{last_col}10000"
+        spreadsheetId=spreadsheet_id, range=f"{TAB_NAME}!A2:{last_col}"
     ).execute().get("values", [])
     keys = {}
     for row in rows:

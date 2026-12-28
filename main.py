@@ -142,7 +142,7 @@ def run_rescore_p1():
     print("\n[Rescore P1] Lecture du Sheets (lignes sans Date P1)...")
     last_col = _col_letter(len(COLUMNS) - 1)
     result = service.spreadsheets().values().get(
-        spreadsheetId=sid, range=f"{TAB_NAME}!A2:{last_col}5000"
+        spreadsheetId=sid, range=f"{TAB_NAME}!A2:{last_col}"
     ).execute()
     rows = result.get("values", [])
 
@@ -266,7 +266,7 @@ def run_rescore_p2(min_score: int, enrich_limit: int = None, force: bool = False
         label = "sans P2"
     print(f"\n[Rescore P2] Lecture du Sheets (Score P1 >= {min_score}, {label})...")
     result = service.spreadsheets().values().get(
-        spreadsheetId=sid, range=f"{TAB_NAME}!A2:{_col_letter(len(COLUMNS) - 1)}10000"
+        spreadsheetId=sid, range=f"{TAB_NAME}!A2:{_col_letter(len(COLUMNS) - 1)}"
     ).execute()
     rows = result.get("values", [])
 
@@ -512,7 +512,7 @@ def run_answer_questions(linkedin_id: str):
 
     print(f"\n[Questions] Lecture du Sheets pour ID LinkedIn = {linkedin_id}...")
     result = service.spreadsheets().values().get(
-        spreadsheetId=sid, range=f"{TAB_NAME}!A2:{_col_letter(len(COLUMNS)-1)}5000"
+        spreadsheetId=sid, range=f"{TAB_NAME}!A2:{_col_letter(len(COLUMNS)-1)}"
     ).execute()
     rows = result.get("values", [])
 
@@ -628,7 +628,7 @@ def run_adapt_cv(linkedin_id: str):
 
     print(f"\n[Adapt CV] Lecture du Sheets pour ID LinkedIn = {linkedin_id}...")
     result = service.spreadsheets().values().get(
-        spreadsheetId=sid, range=f"{TAB_NAME}!A2:{_col_letter(len(COLUMNS)-1)}5000"
+        spreadsheetId=sid, range=f"{TAB_NAME}!A2:{_col_letter(len(COLUMNS)-1)}"
     ).execute()
     rows = result.get("values", [])
 

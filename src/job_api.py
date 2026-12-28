@@ -53,7 +53,7 @@ def get_api_cache(sheets_service, spreadsheet_id: str) -> dict[str, dict]:
         # Lit le cache existant
         result = sheets_service.spreadsheets().values().get(
             spreadsheetId=spreadsheet_id,
-            range=f"{CACHE_TAB}!A2:C10000"
+            range=f"{CACHE_TAB}!A2:C"
         ).execute()
         rows = result.get("values", [])
         cache = {}
