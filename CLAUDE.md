@@ -16,6 +16,7 @@ Alpheo/
 ├── cv/                        # Tout ce qui décrit le candidat (gitignoré, sur Drive) :
 │   ├── profile.yaml           #   profil + critères de scoring (éditable sans toucher au code)
 │   ├── profile_memo.md        #   mémo de parcours détaillé pour les candidatures
+│   ├── veille_prompt.md       #   prompt de la tâche planifiée « Veille emploi hebdomadaire »
 │   ├── base/                  # CV de base : Business Systems (défaut) et General Manager (postes de direction)
 │   └── generated/             # Un dossier par candidature : AAAA-MM-JJ Entreprise/CV - Leonard Maguin.pdf (+ .docx)
 ├── calls/                     # Enregistrements d'appels et transcriptions (gitignored)
@@ -323,12 +324,24 @@ Emails écrits à la main par des recruteurs (freelance surtout), HTML libre : 0
 - Passe ensuite en P1 puis P2 comme une offre LinkedIn (même seuil)
 
 ### Veille web de la tâche planifiée Claude (`veille_sheet.py`)
-Une tâche planifiée Claude (hebdomadaire, hors de ce repo) cherche des offres sur le web hors LinkedIn (Jobat, StepStone, Free-Work, Welcome to the Jungle…) et les ajoute dans l'onglet **« Veille emploi hebdomadaire »** du Sheets. Elle ne note pas : elle ramène des offres plausibles avec leur description complète.
+Une tâche planifiée Claude (hebdomadaire, sur claude.ai, hors de ce repo) cherche des offres sur le web hors LinkedIn et les ajoute dans l'onglet **« Veille emploi hebdomadaire »** du Sheets (gid 507982982). Elle ne note pas : elle ramène des offres plausibles avec une fiche détaillée, que le scan suivant importe et note en P1 puis P2.
+
+**Côté tâche (claude.ai)**
+- Prompt de référence : `cv/veille_prompt.md` (gitignoré, sur Drive). Le modifier là puis le recoller dans la tâche planifiée : la tâche n'a pas accès à ce repo
+- Elle écrit via le connecteur Google Sheets du compte Alphalyr, à qui le Sheets est partagé en éditeur. Elle n'écrit que dans cet onglet, à la suite des lignes existantes
+- Outils : recherche web et lecture de pages uniquement, avec un nombre de consultations limité — d'où un ordre de priorité dans le prompt (Belgique rôles systèmes, Belgique direction de petites structures, remote, Lille/Paris). Le connecteur Firecrawl de l'organisation a une clé refusée (seul le propriétaire de l'organisation peut la changer) ; une tâche planifiée n'a pas accès au navigateur
+- Sites qui bloquent la lecture depuis le cloud : Indeed, StepStone.be (en cours de passe), Welcome to the Jungle (403). Jobat demande de ne pas reproduire son contenu : il sert seulement à repérer les offres
+- La tâche refuse de recopier le texte des annonces : colonne Description = **fiche reformulée** (≥ 400 car. : missions, outils, taille, langues, contrat, rémunération). Suffisant pour la P2
+- **Rattrapage** : lancer la tâche à la main avec en tête du prompt « EXÉCUTION EXCEPTIONNELLE DE RATTRAPAGE : cherche les offres publiées au cours des 30 derniers jours (au lieu de 7), et ajoute jusqu'à N offres. Le reste des consignes est inchangé. », puis `python main.py`
+- Rendement observé (2026-12-28, deux passes de rattrapage sur 30 jours) : 17 offres, meilleures notes P2 de 7/10, aucune très forte. Les alertes LinkedIn restent la source principale ; la veille couvre ce qu'elles ratent (directions d'ASBL, offres de cabinets, sites carrière). Les offres « Product Builder » des cabinets de conseil (Thiga…) ressemblent à la cible par le titre mais sortent en NO GO (consultant chez le client)
+
+**Côté script**
 - Colonnes lues par leur nom d'en-tête : Semaine du, Date de publication, Poste, Entreprise, Lieu, Contrat, Pourquoi ça colle, Lien, Statut, Salaire affiché, Source, Description. L'onglet n'est jamais modifié par le script
 - Lu en entier à chaque scan (pas de fenêtre de dates) ; les offres déjà dans Offres ou Doublons sont écartées par le filtre habituel. `--no-veille` pour ne pas le lire
 - **ID (col B)** : `web-<empreinte de l'URL>` (`web_offer_id()` dans `sheets_output.py`, URL normalisée : hôte sans www, sans fragment ni `utm_*`) — c'est aussi l'ID de repli de `_linkedin_id()` pour toute URL http non reconnue
 - Description < 400 car. (lignes antérieures à la colonne Description) : marquée `SHORT_DESC_MARK`, P1 seule. Sinon P1 puis P2 comme une offre de cabinet
 - Source (col AI) : `Veille Claude (<site>)`. Pas d'enrichissement RapidAPI ni de vérification LinkedIn
+- Une ligne importée n'est jamais relue : compléter après coup la Description dans l'onglet de veille ne change rien. Pour faire passer en P2 une offre restée en P1 (les 60 lignes de l'ancien format, importées le 2026-12-28 sans description) : écrire la description dans la col AH de l'onglet Offres (à la place du texte `SHORT_DESC_MARK`), puis `python main.py --rescore-id web-xxxx --enrich-limit 0`. Pour les retrouver : col B commençant par `web-`, ou col AI contenant « Veille »
 
 ### Dédoublonnage
 Basé sur l'**ID LinkedIn** (col B), pas l'URL complète — robuste aux variations de paramètres de tracking. Complété par la détection des republications (titre + entreprise) décrite dans l'onglet « Doublons ».
