@@ -255,35 +255,61 @@ def get_duplicate_ids(service, spreadsheet_id: str) -> set:
     return {r[0] for r in result.get("values", []) if r and r[0]}
 
 
+# Une offre n'est une republication que si l'original a été publié à moins de
+# REPUBLICATION_MAX_DAYS jours d'elle : au-delà, c'est souvent un nouveau recrutement
+# (et l'original, archivé ou fermé, ne doit pas bloquer la nouvelle offre).
+REPUBLICATION_MAX_DAYS = 90
+
+
+def _offer_date(value: str):
+    """Date offre (AAAA-MM-JJ…) → date, None si vide ou illisible."""
+    from datetime import date
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
 def get_offer_keys(service, spreadsheet_id: str) -> dict:
-    """{clé titre+entreprise: ID LinkedIn} des offres de l'onglet Offres (1re occurrence)."""
-    id_idx, t_idx, c_idx = (COLUMNS.index(c) for c in ("ID LinkedIn", "Titre", "Entreprise"))
-    last_col = _col_letter(max(id_idx, t_idx, c_idx))
+    """{clé titre+entreprise: (ID LinkedIn, Date offre)} des offres de l'onglet Offres.
+    Pour une clé présente plusieurs fois, garde l'offre la plus récente."""
+    id_idx, d_idx, t_idx, c_idx = (COLUMNS.index(c) for c in ("ID LinkedIn", "Date offre", "Titre", "Entreprise"))
+    width = max(id_idx, d_idx, t_idx, c_idx) + 1
     rows = service.spreadsheets().values().get(
-        spreadsheetId=spreadsheet_id, range=f"{TAB_NAME}!A2:{last_col}"
+        spreadsheetId=spreadsheet_id, range=f"{TAB_NAME}!A2:{_col_letter(width - 1)}"
     ).execute().get("values", [])
     keys = {}
     for row in rows:
-        row = row + [""] * (max(id_idx, t_idx, c_idx) + 1 - len(row))
+        row = row + [""] * (width - len(row))
         k = dedup_key(row[t_idx], row[c_idx])
-        if k and k not in keys:
-            keys[k] = row[id_idx]
+        if not k:
+            continue
+        d = _offer_date(row[d_idx])
+        prev = keys.get(k)
+        if prev is None or (d and (prev[1] is None or d > prev[1])):
+            keys[k] = (row[id_idx], d)
     return keys
 
 
-def split_duplicates(jobs: list[dict], known_keys: dict) -> tuple[list[dict], list[tuple[dict, str]]]:
+def split_duplicates(jobs: list[dict], known_keys: dict,
+                     max_days: int = REPUBLICATION_MAX_DAYS) -> tuple[list[dict], list[tuple[dict, str]]]:
     """Sépare les offres uniques des republications.
-    Retourne (uniques, [(doublon, ID de l'original)]). Une republication interne
-    au lot (même offre reçue dans plusieurs alertes) pointe vers la 1re du lot."""
+    Retourne (uniques, [(doublon, ID de l'original)]). Une offre est une republication
+    si une offre de même titre + entreprise a été publiée à moins de max_days jours
+    d'elle (avant ou après : vaut aussi pour un rattrapage d'historique). Date absente
+    d'un côté → republication, par prudence. Une republication interne au lot (même
+    offre reçue dans plusieurs alertes) pointe vers la 1re du lot."""
     keys = dict(known_keys)
     unique, dups = [], []
     for job in jobs:
         k = dedup_key(job.get("title", ""), job.get("company", ""))
-        if k and k in keys:
-            dups.append((job, keys[k]))
+        d = _offer_date(job.get("email_date", ""))
+        orig = keys.get(k) if k else None
+        if orig and (d is None or orig[1] is None or abs((d - orig[1]).days) <= max_days):
+            dups.append((job, orig[0]))
         else:
             if k:
-                keys[k] = _linkedin_id(job.get("url", ""))
+                keys[k] = (_linkedin_id(job.get("url", "")), d)
             unique.append(job)
     return unique, dups
 

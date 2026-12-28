@@ -252,6 +252,7 @@ URL : https://docs.google.com/spreadsheets/d/1n5dLkWlhrKI23pz9prjERm_R_wsdhEcq6S
 ### Onglet "Doublons"
 
 Republications d'une offre déjà connue : même titre + même entreprise (normalisés : casse, accents, ponctuation, mentions entre parenthèses et H/F ignorés ; localisation ignorée) mais un autre ID LinkedIn. LinkedIn republie souvent la même offre (autre ville, autre jour, plusieurs alertes).
+- **Fenêtre de 90 jours** (`REPUBLICATION_MAX_DAYS`, depuis 2026-12-28) : une offre n'est un doublon que si l'offre la plus récente de même titre + entreprise dans Offres a une Date offre à moins de 90 jours de la sienne (avant ou après, pour les rattrapages d'historique). Au-delà, c'est un nouveau recrutement : elle va dans Offres et est scorée. Date absente d'un côté → doublon
 - Colonnes : `Doublon de (ID)` (ID LinkedIn de l'original resté dans Offres) + les mêmes colonnes que Offres
 - Rangées au scan **avant la P1** (`split_duplicates()`) : ni Claude ni crédit RapidAPI, cellules P1/P2 vides
 - Leurs IDs comptent comme « déjà connus » (`get_sheets_job_state`) : jamais retraitées
